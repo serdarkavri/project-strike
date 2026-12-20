@@ -1,0 +1,28 @@
+# ROADMAP — Project Strike 0.1.0 (CS:GO + CoD Hibrit FPS)
+
+Her oturumda yalnızca **tek** madde seçilir; tamamlanan ve testten (`asset_test.tscn` + `smoke_test.tscn`) geçen maddeler `[x]` olarak işaretlenir.
+
+## Faz 0 — 0.1.0 Çalışan Çekirdek (Doğrulandı)
+- [x] Godot 4.8 çekirdek autoload sırası (`Settings -> Game -> Sfx`) ve 55 kalıcı CS2 ayarı (`user://settings.cfg`)
+- [x] 11 silah (`data/weapons/*.tres`), modüler eklentiler (optik/namlu/lazer/kamuflaj) ve yerden silah alma (`DroppedWeapon`)
+- [x] Ana kamera üzerinde shader-projeksiyonlu `ViewModel` (`use_fov_override`, `use_z_clip_scale=0.35`, `< 0.6 mm` nişangâh hizası) ve Mixamo `ArmIK`
+- [x] 3. şahıs `SoldierRig`, 13 kemikli CS2 `PhysicalBoneSimulator3D` ragdoll (`_RagdollScaleFix`) ve aktif kanama/yenilenme
+- [x] 4 oyun modu (FFA, TDM, Conquest, Gun Game), 10 perk, 6 aşamalı killstreak, 8 bölgeli havuzlanmış HUD ve 12 tuşlu `TouchControls`
+- [x] CS:Source `.bsp` (VBSP v19/20/21) + `.vtf` yükleyici ve gömülü `assets/maps/css_killhouse.bsp`
+- [x] Başsız otomatik testler (`tests/asset_test.tscn` ve `tests/smoke_test.tscn` — `RESULT: PASS`, 0 sızıntı)
+
+## Faz 1 — Oturum Disiplini & Proje Hijyeni
+- [ ] `CLAUDE.md`, `docs/STATE.md`, `docs/ROADMAP.md` ve `.claude/skills/fps-combat-architect/SKILL.md` yapısının depoya eklenmesi
+- [ ] `project.godot` içindeki `config/name="Project Strike (4.8) (4.8)"` tekrarının `Project Strike` olarak düzeltilmesi
+- [ ] `export_presets.cfg` içinde yan yana kurulum gerekiyorsa `package/unique_name` değerinin `org.strike.prototype.old` olarak ayrıştırılması
+
+## Faz 2 — CS:GO + CoD Hibrit Combat İnce Ayarı
+- [ ] Hareket-isabet dengesi: CS:GO counter-strafe / hız bazlı yayılma cezası ile CoD kayma (`SLIDE_SPEED=10.5`) ve ADS geçişinin ince ayarı (`scripts/actors/combatant.gd`, `scripts/actors/player.gd`)
+- [ ] Silah bazlı belirgin geri tepme (spray pattern) ve ilk mermi isabet eğrilerinin kalibrasyonu (`scripts/weapons/weapon_data.gd`, `scripts/weapons/weapon_state.gd`)
+- [ ] Vuruş geri bildirimi, kask/zırh ses katmanları ve dokunmatik HUD/ADS ergonomi iyileştirmeleri (`scripts/ui/hud.gd`, `scripts/ui/touch_controls.gd`, `scripts/core/sfx.gd`)
+- [ ] Her combat değişikliğinin `tests/smoke_test.gd` ve `tests/asset_test.gd` kapsamına eklenerek doğrulanması
+
+## Faz 3 — Harita, Bot Taktikleri & Android Yayın Hazırlığı
+- [ ] Bot siper/strafe kararları, yakın ses tepkisi ve `.bsp` harita navigasyon kararlılığı (`scripts/actors/bot.gd`, `scripts/world/bsp_loader.gd`)
+- [ ] `assets/characters/soldier.glb` parça lisans doğrulaması ve `assets/licenses/CREDITS.md` / `scripts/ui/credits.gd` güncellemesi
+- [ ] `build/oldstrike-debugv1.apk` yedeğini koruyarak temiz `build/oldstrike-debug.apk` dışa aktarma ve cihaz üzerinde FPS/dokunmatik doğrulaması
