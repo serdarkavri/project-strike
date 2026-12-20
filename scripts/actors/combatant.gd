@@ -77,6 +77,15 @@ var _spray_decay := 0.0
 var _melee_ready_at := 0.0
 var _grenade_ready_at := 0.0
 var _trigger_held := false
+## Seconds spent standing still on the ground; a settled shooter fires a sharp first bullet.
+var _still_for := 0.0
+## Counter-strafe feel: below this speed (m/s) a shooter counts as stopped.
+const STILL_SPEED := 1.1
+## Time to full steadiness after stopping, and the spread kept once settled.
+const SETTLE_TIME := 0.14
+const SETTLED_SPREAD := 0.55
+## Running speed at which the movement penalty is at its full size.
+const PENALTY_SPEED := 6.0
 
 @onready var collider: CollisionShape3D = $Collider
 
@@ -253,6 +262,10 @@ func is_regenerating() -> bool:
 func tick(delta: float, trigger_held: bool) -> void:
 	clock += delta
 	_trigger_held = trigger_held
+	if is_on_floor() and Vector2(velocity.x, velocity.z).length() < STILL_SPEED:
+		_still_for += delta
+	else:
+		_still_for = 0.0
 	haste_left = maxf(haste_left - delta, 0.0)
 	super_soldier_left = maxf(super_soldier_left - delta, 0.0)
 	_tag_left = maxf(_tag_left - delta, 0.0)
@@ -328,12 +341,20 @@ func current_spread(aiming: bool) -> float:
 	var state := weapon()
 	var spread := state.effective_aim_spread() if aiming else state.effective_hip_spread()
 	var speed := Vector2(velocity.x, velocity.z).length()
-	spread *= 1.0 + speed * (0.04 if aiming else 0.12)
+	# Movement costs accuracy on a curve: walking is mild, a full run is bad, and the
+	# crouched or aimed shooter loses less of it.
+	var run := clampf(speed / PENALTY_SPEED, 0.0, 1.4)
+	spread *= 1.0 + pow(run, 1.35) * (0.7 if aiming else 1.6)
+	# Counter-strafe: once stopped, the shot tightens over SETTLE_TIME to a sharp first bullet.
+	# Spraying keeps it from helping: the bloom below is added on top.
+	var settle := clampf(_still_for / SETTLE_TIME, 0.0, 1.0)
+	spread *= lerpf(1.0, SETTLED_SPREAD, settle * settle * (3.0 - 2.0 * settle))
 	# First 3 shots stay tight; sustained spray blooms up to +50% (gd.html).
 	if _spray_shots > 3:
 		spread *= 1.0 + minf(float(_spray_shots - 3) * 0.06, 0.5)
 	if not is_on_floor():
-		spread *= 1.8
+		# A jump ruins the shot; the longer a hop lasts the worse it gets.
+		spread *= 2.2
 	if crouching:
 		spread *= 0.75
 	return spread

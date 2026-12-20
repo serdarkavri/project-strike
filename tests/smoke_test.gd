@@ -93,14 +93,33 @@ func _test_rules() -> void:
 	_check(controller.is_live(), "match goes live")
 	_check(player.is_on_floor(), "player stands on the floor")
 	_check(bot.team == 1 and player.is_enemy(bot), "teams are opposed")
+	# Counter-strafe: a settled shooter is sharp, a running one is not.
+	player.velocity = Vector3.ZERO
+	player._still_for = 1.0
+	var spread_still := player.current_spread(false)
+	player._still_for = 0.0
+	player.velocity = Vector3(0, 0, -6.0)
+	var spread_run := player.current_spread(false)
+	player.velocity = Vector3.ZERO
+	player._still_for = 0.0
+	var spread_stopping := player.current_spread(false)
+	_check(spread_run > spread_still * 2.5 and spread_stopping > spread_still * 1.5,
+		"counter-strafe tightens the shot (still %.2f, run %.2f, just stopped %.2f)" % [spread_still, spread_run, spread_stopping])
+	# Recoil climbs while firing and flows back once the trigger is released.
+	player._climb = 0.1
+	var pitch_before := player._pitch
+	player.last_shot_at = player.clock - 1.0
+	player._update_view(0.1)
+	_check(player._climb < 0.1 and player._pitch < pitch_before, "recoil recovers after the spray")
+	player._climb = 0.0
 	Input.action_press("move_forward")
 	Input.action_press("sprint")
 	await _frames(30)
 	Input.action_press("crouch")
 	await _frames(6)
 	Input.action_release("crouch")
-	var slide := Vector2(player.velocity.x, player.velocity.z).length()
-	_check(player.crouching and slide > Player.SPRINT_SPEED * 0.9, "sprint + crouch slides (%.1f m/s)" % slide)
+	var crouch_speed := Vector2(player.velocity.x, player.velocity.z).length()
+	_check(player.crouching and not player.sprinting and crouch_speed < Player.WALK_SPEED, "sprint + crouch only crouches, no slide (%.1f m/s)" % crouch_speed)
 	Input.action_release("move_forward")
 	Input.action_release("sprint")
 	await _frames(50)

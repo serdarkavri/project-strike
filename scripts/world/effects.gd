@@ -13,7 +13,9 @@ const TRACERS := 48
 const EXPLOSIONS := 4
 const TRACER_SPEED := 260.0
 ## Blood splat atlas (4 x 4 cells), Gilla Blood Splatter VFX.
-const SPLATS := preload("res://assets/textures/blood_splats.png")
+## Loaded at run time: a copy of the project that has not imported the atlas yet falls back
+## to the painted single splat instead of failing to compile.
+const SPLATS_PATH := "res://assets/textures/blood_splats.png"
 const SPLAT_CELLS := 4
 
 static var _flash: ImageTexture
@@ -75,14 +77,20 @@ func _ready() -> void:
 		_holes.append(_hidden_mesh(hole_quad))
 
 	var blood_mat := StandardMaterial3D.new()
-	blood_mat.albedo_texture = SPLATS
+	var cells := SPLAT_CELLS
+	if ResourceLoader.exists(SPLATS_PATH):
+		blood_mat.albedo_texture = load(SPLATS_PATH) as Texture2D
+	if blood_mat.albedo_texture == null:
+		blood_mat.albedo_texture = _blood_decal_texture()
+		blood_mat.albedo_color = Color.WHITE
+		cells = 1
 	blood_mat.albedo_color = Color(0.82, 0.55, 0.55)
 	blood_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
 	blood_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	blood_mat.roughness = 0.2
 	blood_mat.metallic = 0.05
-	for cell in SPLAT_CELLS * SPLAT_CELLS:
-		_splat_meshes.append(_splat_mesh(cell, blood_mat))
+	for cell in cells * cells:
+		_splat_meshes.append(_splat_mesh(cell, cells, blood_mat))
 	var blood_quad := _splat_meshes[0]
 	for i in MAX_BLOOD_DECALS:
 		_blood_decals.append(_hidden_mesh(blood_quad))
@@ -450,10 +458,10 @@ static func _hole_texture() -> ImageTexture:
 
 
 ## A quad showing one cell of the blood atlas.
-static func _splat_mesh(cell: int, material: Material) -> ArrayMesh:
-	var step := 1.0 / SPLAT_CELLS
-	var u := float(cell % SPLAT_CELLS) * step
-	var v := float(cell / SPLAT_CELLS) * step
+static func _splat_mesh(cell: int, cells: int, material: Material) -> ArrayMesh:
+	var step := 1.0 / cells
+	var u := float(cell % cells) * step
+	var v := float(cell / cells) * step
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(-0.5, -0.5, 0), Vector3(0.5, -0.5, 0), Vector3(0.5, 0.5, 0), Vector3(-0.5, 0.5, 0)])

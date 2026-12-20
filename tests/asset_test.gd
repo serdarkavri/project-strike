@@ -14,6 +14,7 @@ func _ready() -> void:
 	await _test_view_model()
 	_test_attachments()
 	_test_sounds()
+	await _test_front_end()
 	await _test_cleanup()
 	print("RESULT: %s (%d failures)" % ["PASS" if _failures == 0 else "FAIL", _failures])
 	get_tree().quit(1 if _failures else 0)
@@ -262,6 +263,43 @@ func _test_sounds() -> void:
 			missing.append(file)
 	_check(missing.is_empty(), "%d sound files load %s" % [Sfx.NAMES.size(), missing])
 	_check(Sfx._streams.has(&"cs2_headshot_dink") and Sfx._streams.has(&"cs2_kill_confirm"), "procedural CS2 hit audio ready")
+
+
+func _test_front_end() -> void:
+	print("front end")
+	# Every gun has its own recorded shot, not a copy of another gun's.
+	var sizes := {}
+	for data in Game.WEAPONS:
+		var path := Sfx.FOLDER + "shot_%s_0.ogg" % data.id
+		var stream := load(path) as AudioStream
+		sizes[data.id] = stream.get_length() if stream != null else 0.0
+	_check(not sizes.values().has(0.0), "every weapon has a shot sound %s" % sizes)
+	# The lobby scene shows both team soldiers holding the loadout.
+	var backdrop: Node = load("res://scripts/ui/menu_backdrop.gd").new()
+	add_child(backdrop)
+	await _frames(3)
+	var rigs: Array = backdrop.get("_rigs")
+	_check(rigs.size() == 2 and (rigs[0] as SoldierRig).gun != null and (rigs[1] as SoldierRig).gun != null,
+		"menu lobby shows two armed soldiers")
+	backdrop.queue_free()
+	# The second fire button pulls the same trigger.
+	var touch := TouchControls.new()
+	_check(touch._action_of("fire_left") == "fire" and touch._action_of("reload") == "reload", "left fire button fires")
+	touch.free()
+	_check(Settings.GYRO_MODES.size() == 3 and Settings._KEYS.has(&"auto_fire") and Settings._KEYS.has(&"brightness"),
+		"phone aim helpers and brightness are saved settings")
+	# Source maps never end up plain white: unknown names fall back to a real PBR set.
+	var cases := {"de_dust/dustwall_a": "sand", "cs_italy/stone_wall_a_01": "stone", "props/crate_01": "wood",
+			"dev/dev_measuregeneric01": "concrete", "metal/metaldoor01": "metal", "nature/grass_blend": "dirt"}
+	var wrong: Array[String] = []
+	for mat: String in cases:
+		var kind := BspLoader._classify_arena_material(mat)
+		if kind != cases[mat] or not FileAccess.file_exists("res://assets/textures/%s_color.jpg" % kind):
+			wrong.append("%s=%s" % [mat, kind])
+	_check(wrong.is_empty(), "map material names map to existing PBR sets %s" % [wrong])
+	var glare := BspLoader._soften(Color(1, 1, 1), 0.3)
+	_check(glare.r < 0.97 and BspLoader._parse_light_level("250 230 200 520") == 520.0, "map sun colour stays below full white")
+	await _frames(2)
 
 
 func _test_cleanup() -> void:

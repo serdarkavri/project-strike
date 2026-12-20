@@ -32,6 +32,7 @@ var _offset := Vector3.ZERO
 var _offset_speed := Vector3.ZERO
 var _tilt := Vector3.ZERO
 var _tilt_speed := Vector3.ZERO
+var _roll_side := 1.0
 var _sway := Vector2.ZERO
 var _bob := 0.0
 var _sprint_blend := 0.0
@@ -153,14 +154,26 @@ func set_weapon(data: WeaponData, instant := false, attach_ids: Dictionary = {},
 		_swap_left = SWAP_TIME
 
 
-func fire(data: WeaponData, recoil_scale := 1.0) -> void:
+## `spray` is how many shots into the burst this is: the barrel climbs and rolls harder as it goes.
+func fire(data: WeaponData, recoil_scale := 1.0, spray := 1) -> void:
 	var strength := data.recoil * recoil_scale
 	var damp := lerpf(1.0, 0.55, aim_blend)
-	_offset_speed += Vector3(randf_range(-0.12, 0.12), 0.1, 1.05 + strength * 0.5) * damp
-	_tilt_speed += Vector3(1.5 + strength * 1.6, randf_range(-0.8, 0.8), randf_range(-1.6, 1.6)) * damp
+	var build := lerpf(0.8, 1.25, clampf(float(spray - 1) / 8.0, 0.0, 1.0))
+	# The stock punches back into the shoulder, the muzzle flips up, and the gun rolls a little
+	# to alternating sides so a spray does not twitch the same way every shot.
+	_roll_side = -_roll_side if randf() < 0.7 else _roll_side
+	_offset_speed += Vector3(randf_range(-0.1, 0.1), 0.14 + strength * 0.05, 1.25 + strength * 0.6) * damp * build
+	_tilt_speed += Vector3(1.9 + strength * 1.9, randf_range(-0.7, 0.7), _roll_side * (1.0 + strength * 0.8) + randf_range(-0.4, 0.4)) * damp * build
 	gun.fire_flash(true)
 	if data.pump_action:
 		_pump_left = PUMP_TIME
+
+
+## A landed shot nudges the gun forward a touch, a kill a bit more: the hit is felt in the hands.
+func hit_feedback(headshot: bool, killed: bool) -> void:
+	var weight := 1.0 + (0.5 if headshot else 0.0) + (0.8 if killed else 0.0)
+	_offset_speed += Vector3(0.0, -0.05, -0.16) * weight * lerpf(1.0, 0.5, aim_blend)
+	_tilt_speed += Vector3(-0.5, 0.0, 0.0) * weight
 
 
 ## `empty` plays the longer version that also closes the bolt.

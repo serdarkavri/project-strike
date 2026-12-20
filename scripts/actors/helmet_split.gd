@@ -1,4 +1,3 @@
-class_name HelmetSplit
 extends RefCounted
 ## Cuts the helmet out of the soldier's gear surface so it can be shot off the head.
 ## The helmet is the head-weighted piece of the gear mesh that is a wide, shell-shaped dome.

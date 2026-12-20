@@ -188,6 +188,7 @@ func _build_graphics_tab() -> void:
 	_add_toggle(_content_box, "Bullet Holes & Blood Decals", Settings.decals_enabled, &"decals_enabled")
 	_add_toggle(_content_box, "Physical Ragdolls (explosion kills)", Settings.ragdoll_enabled, &"ragdoll_enabled")
 	_add_toggle(_content_box, "Atmospheric Fog", Settings.fog_enabled, &"fog_enabled")
+	_add_slider(_content_box, "Brightness", 0.6, 1.5, 0.05, Settings.brightness, &"brightness")
 
 
 func _build_audio_tab() -> void:
@@ -207,6 +208,11 @@ func _build_controls_tab() -> void:
 	_add_slider(_content_box, "Touch Look Sensitivity", 0.2, 4.0, 0.05, Settings.touch_sensitivity, &"touch_sensitivity")
 	_add_slider(_content_box, "Touch Button Scale", 0.7, 1.4, 0.05, Settings.touch_button_scale, &"touch_button_scale")
 	_add_slider(_content_box, "Touch Controls Opacity", 0.25, 1.0, 0.05, Settings.touch_opacity, &"touch_opacity")
+	_add_toggle(_content_box, "Left Fire Button (Touch)", Settings.left_fire_button, &"left_fire_button")
+	_add_toggle(_content_box, "Auto Fire On Target (Touch)", Settings.auto_fire, &"auto_fire")
+	_add_toggle(_content_box, "Aim Assist Slowdown (Touch)", Settings.aim_assist, &"aim_assist")
+	_add_option(_content_box, "Gyroscope Aiming", Settings.GYRO_MODES, Settings.gyro_mode, &"gyro_mode")
+	_add_slider(_content_box, "Gyroscope Sensitivity", 0.2, 3.0, 0.05, Settings.gyro_sensitivity, &"gyro_sensitivity")
 
 
 func _build_hud_tab() -> void:
@@ -219,6 +225,8 @@ func _build_hud_tab() -> void:
 	_add_toggle(_content_box, "Show Killfeed", Settings.show_killfeed, &"show_killfeed")
 	_add_toggle(_content_box, "Show Floating Damage Numbers", Settings.show_damage_numbers, &"show_damage_numbers")
 	_add_slider(_content_box, "HUD Scale", 0.8, 1.25, 0.05, Settings.hud_scale, &"hud_scale")
+	_add_slider(_content_box, "HUD Opacity", 0.3, 1.0, 0.05, Settings.hud_opacity, &"hud_opacity")
+	_add_toggle(_content_box, "Show Hit Markers", Settings.show_hit_markers, &"show_hit_markers")
 
 
 func _add_slider(parent: Control, label_text: String, low: float, high: float, step: float, value: float, key: StringName) -> void:

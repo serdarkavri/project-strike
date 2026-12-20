@@ -25,6 +25,7 @@ const MAX_FPS_VALUES: Array[int] = [0, 60, 120, 144, 240]
 const MAX_FPS_NAMES: Array[String] = ["Unlimited", "60", "120", "144", "240"]
 const PARTICLE_QUALITY_NAMES: Array[String] = ["Low", "Medium", "High"]
 const HIT_SOUND_NAMES: Array[String] = ["CS2 Crisp", "Metallic", "Classic"]
+const GYRO_MODES: Array[String] = ["Off", "While Aiming", "Always"]
 
 var save_enabled := true
 
@@ -66,6 +67,7 @@ var particles_quality := 2
 var decals_enabled := true
 var ragdoll_enabled := true
 var fog_enabled := true
+var brightness := 1.0
 
 # Audio
 var master_volume := 0.85
@@ -83,6 +85,12 @@ var toggle_crouch := true
 var touch_sensitivity := 1.0
 var touch_button_scale := 1.0
 var touch_opacity := 0.75
+## Phone helpers: fire when the crosshair is on an enemy, slow the view over one, tilt to aim.
+var auto_fire := false
+var aim_assist := true
+var gyro_mode := 0
+var gyro_sensitivity := 1.0
+var left_fire_button := true
 
 # HUD & Gameplay
 var show_fps := true
@@ -94,6 +102,8 @@ var show_killfeed := true
 var show_damage_numbers := true
 var hud_scale := 1.0
 var hardcore_mode := false
+var show_hit_markers := true
+var hud_opacity := 1.0
 
 const _KEYS: Array[StringName] = [
 	&"crosshair_style", &"crosshair_color_index", &"crosshair_custom_color",
@@ -106,13 +116,14 @@ const _KEYS: Array[StringName] = [
 	&"viewmodel_bob", &"camera_shake", &"physics_interpolation",
 	&"graphics_preset", &"resolution_scale", &"msaa", &"shadows_enabled",
 	&"shadow_quality", &"max_fps", &"vsync", &"particles_quality",
-	&"decals_enabled", &"ragdoll_enabled", &"fog_enabled",
+	&"decals_enabled", &"ragdoll_enabled", &"fog_enabled", &"brightness",
 	&"master_volume", &"sfx_volume", &"ui_volume", &"hit_sound_style", &"reverb_enabled",
 	&"sensitivity", &"ads_sensitivity", &"invert_y", &"toggle_ads", &"toggle_crouch",
 	&"touch_sensitivity", &"touch_button_scale", &"touch_opacity",
+	&"auto_fire", &"aim_assist", &"gyro_mode", &"gyro_sensitivity", &"left_fire_button",
 	&"show_fps", &"show_telemetry", &"show_minimap", &"minimap_rotate",
 	&"minimap_zoom", &"show_killfeed", &"show_damage_numbers", &"hud_scale",
-	&"hardcore_mode",
+	&"hardcore_mode", &"show_hit_markers", &"hud_opacity",
 ]
 
 
@@ -277,6 +288,7 @@ func reset_defaults() -> void:
 	decals_enabled = true
 	ragdoll_enabled = true
 	fog_enabled = true
+	brightness = 1.0
 	master_volume = 0.85
 	sfx_volume = 0.9
 	ui_volume = 0.8
@@ -290,6 +302,11 @@ func reset_defaults() -> void:
 	touch_sensitivity = 1.0
 	touch_button_scale = 1.0
 	touch_opacity = 0.75
+	auto_fire = false
+	aim_assist = true
+	gyro_mode = 0
+	gyro_sensitivity = 1.0
+	left_fire_button = true
 	show_fps = true
 	show_telemetry = true
 	show_minimap = true
@@ -299,6 +316,8 @@ func reset_defaults() -> void:
 	show_damage_numbers = true
 	hud_scale = 1.0
 	hardcore_mode = false
+	show_hit_markers = true
+	hud_opacity = 1.0
 	apply_all()
 	save_settings()
 
@@ -372,6 +391,10 @@ func load_settings() -> void:
 	touch_opacity = clampf(touch_opacity, 0.25, 1.0)
 	minimap_zoom = clampf(minimap_zoom, 16.0, 40.0)
 	hud_scale = clampf(hud_scale, 0.8, 1.25)
+	brightness = clampf(brightness, 0.6, 1.5)
+	gyro_mode = clampi(gyro_mode, 0, GYRO_MODES.size() - 1)
+	gyro_sensitivity = clampf(gyro_sensitivity, 0.2, 3.0)
+	hud_opacity = clampf(hud_opacity, 0.3, 1.0)
 
 
 func save_settings() -> void:
@@ -392,11 +415,12 @@ func _section_for(key: StringName) -> String:
 	if s.begins_with("viewmodel_") or s in ["fov", "ads_fov_scale", "camera_shake", "physics_interpolation"]:
 		return "camera"
 	if s in ["graphics_preset", "resolution_scale", "msaa", "shadows_enabled", "shadow_quality",
-			"max_fps", "vsync", "particles_quality", "decals_enabled", "ragdoll_enabled", "fog_enabled"]:
+			"max_fps", "vsync", "particles_quality", "decals_enabled", "ragdoll_enabled", "fog_enabled", "brightness"]:
 		return "graphics"
 	if s in ["master_volume", "sfx_volume", "ui_volume", "hit_sound_style", "reverb_enabled"]:
 		return "audio"
 	if s in ["sensitivity", "ads_sensitivity", "invert_y", "toggle_ads", "toggle_crouch",
-			"touch_sensitivity", "touch_button_scale", "touch_opacity"]:
+			"touch_sensitivity", "touch_button_scale", "touch_opacity", "auto_fire", "aim_assist",
+			"gyro_mode", "gyro_sensitivity", "left_fire_button"]:
 		return "controls"
 	return "hud"

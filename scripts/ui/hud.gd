@@ -78,6 +78,11 @@ var _ammo: Label
 var _reserve: Label
 var _weapon_name: Label
 var _grenade_lbl: Label
+var _ammo_panel: PanelContainer
+var _mag_bar: ProgressBar
+var _mag_fill: StyleBoxFlat
+## Phones: health, killstreaks and ammo share one row at the bottom centre.
+var _bottom_bar: HBoxContainer
 
 # Killstreak slots
 var _streak_box: HBoxContainer
@@ -147,14 +152,24 @@ func _apply_hud_settings() -> void:
 		_telemetry_panel.visible = Settings.show_telemetry
 	if _vitals_panel != null:
 		_vitals_panel.visible = not hc and not over
+		_ammo_panel.visible = not hc and not over
 	if _feed_box != null:
 		_feed_box.visible = Settings.show_killfeed
 	if _bonus_box != null:
 		_bonus_box.visible = not hc
 	var s := clampf(Settings.hud_scale, 0.8, 1.25)
-	for node: Control in [_minimap, _score_root, _vitals_panel, _streak_box, _feed_box, _bonus_box]:
+	var scaled: Array[Control] = [_minimap, _score_root, _feed_box, _bonus_box]
+	if _bottom_bar != null:
+		scaled.append(_bottom_bar)
+	else:
+		scaled.append_array([_vitals_panel, _ammo_panel, _streak_box])
+	for node: Control in scaled:
 		if node != null:
 			node.scale = Vector2.ONE * s
+	var alpha := clampf(Settings.hud_opacity, 0.3, 1.0)
+	for node: Control in [_minimap, _score_root, _vitals_panel, _ammo_panel, _streak_box, _feed_box, _bonus_box, _telemetry_panel, _fps_badge]:
+		if node != null:
+			node.modulate.a = alpha
 
 
 func _process(delta: float) -> void:
@@ -256,6 +271,9 @@ func _on_ammo_changed(ammo: int, reserve: int, reloading: bool) -> void:
 		_reserve.text = " / %d" % reserve
 	var low := ammo <= player.weapon().max_magazine() * 0.25
 	_ammo.add_theme_color_override("font_color", UiTheme.RED if (low or reloading) else Color.WHITE)
+	_mag_bar.max_value = maxi(player.weapon().max_magazine(), 1)
+	_mag_bar.value = 0 if reloading else ammo
+	_mag_fill.bg_color = UiTheme.RED if low else Color(1, 1, 1, 0.85)
 
 
 func _on_kill(killer: Combatant, victim: Combatant, weapon_name: String, headshot: bool) -> void:
@@ -332,6 +350,7 @@ func _on_finished(won: bool, headline: String) -> void:
 	_menu.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 16)
 	_touch.visible = false
 	_vitals_panel.visible = false
+	_ammo_panel.visible = false
 	_streak_box.visible = false
 	_pickup_prompt.visible = false
 	_capture_mouse(false)
@@ -676,13 +695,14 @@ func _build() -> void:
 	_streak_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_streak_box.add_theme_constant_override("separation", 8)
 	if touch:
-		_streak_box.grow_horizontal = Control.GROW_DIRECTION_BOTH
-		_streak_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
-		_place(_streak_box, Control.PRESET_CENTER_BOTTOM, Vector2(0, -14))
+		_streak_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_streak_box.size_flags_vertical = Control.SIZE_SHRINK_END
+		_bottom_bar.add_child(_streak_box)
+		_bottom_bar.move_child(_streak_box, 1)
 	else:
 		_streak_box.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 		_streak_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
-		_place(_streak_box, Control.PRESET_BOTTOM_RIGHT, Vector2(-16, -16))
+		_place(_streak_box, Control.PRESET_BOTTOM_RIGHT, Vector2(-16, -112))
 	for i in 3:
 		var slot := PanelContainer.new()
 		slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -706,7 +726,7 @@ func _build() -> void:
 	_telemetry_panel = UiTheme.panel_box(Color(0.059, 0.071, 0.086, 0.7), UiTheme.HAIR, 3, 5)
 	_telemetry_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if touch:
-		_place(_telemetry_panel, Control.PRESET_TOP_LEFT, Vector2(16, 284))
+		_place(_telemetry_panel, Control.PRESET_TOP_LEFT, Vector2(16, 192))
 	else:
 		_telemetry_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 		_place(_telemetry_panel, Control.PRESET_BOTTOM_LEFT, Vector2(16, -112))
@@ -761,73 +781,121 @@ func _build() -> void:
 	_settings_overlay.visible = false
 
 
+## Health and ammo sit apart: CS2 puts them in the bottom corners, phone shooters put them
+## either side of the killstreak slots so the thumbs never cover them.
 func _build_vitals(touch: bool) -> void:
-	_vitals_panel = UiTheme.panel_box(Color(0.059, 0.071, 0.086, 0.84), UiTheme.EMERALD, 4, 10)
-	_vitals_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	if touch:
-		_place(_vitals_panel, Control.PRESET_TOP_LEFT, Vector2(16, 192))
-	else:
-		_vitals_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-		_place(_vitals_panel, Control.PRESET_BOTTOM_LEFT, Vector2(16, -16))
-	var col := VBoxContainer.new()
-	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_theme_constant_override("separation", 4)
-	_vitals_panel.add_child(col)
-
-	var top := HBoxContainer.new()
-	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top.add_theme_constant_override("separation", 8)
-	col.add_child(top)
-	_health_label = _label(28)
-	_health_label.custom_minimum_size.x = 50
+	_vitals_panel = _hud_panel()
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 8)
+	_vitals_panel.add_child(row)
+	var cross := _label(26)
+	cross.text = "+"
+	cross.add_theme_color_override("font_color", UiTheme.EMERALD)
+	cross.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(cross)
+	_health_label = _label(30)
+	_health_label.custom_minimum_size.x = 54
 	_health_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	top.add_child(_health_label)
-	var hp := _label(12)
-	hp.text = "HP"
-	hp.add_theme_color_override("font_color", UiTheme.MUTED)
-	hp.size_flags_vertical = Control.SIZE_SHRINK_END
-	top.add_child(hp)
+	row.add_child(_health_label)
+	var bars := VBoxContainer.new()
+	bars.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bars.alignment = BoxContainer.ALIGNMENT_CENTER
+	bars.add_theme_constant_override("separation", 2)
+	row.add_child(bars)
 	_health_bar = ProgressBar.new()
 	_health_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_health_bar.show_percentage = false
-	_health_bar.custom_minimum_size = Vector2(150, 10)
-	_health_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_health_bar.custom_minimum_size = Vector2(130 if touch else 160, 8)
 	_health_fill = StyleBoxFlat.new()
 	_health_fill.bg_color = UiTheme.EMERALD
 	_health_fill.set_corner_radius_all(2)
 	_health_bar.add_theme_stylebox_override("fill", _health_fill)
-	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(1, 1, 1, 0.08)
-	bg.set_corner_radius_all(2)
-	_health_bar.add_theme_stylebox_override("background", bg)
-	top.add_child(_health_bar)
-	_bleed_label = _label(12)
-	_bleed_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	top.add_child(_bleed_label)
+	_health_bar.add_theme_stylebox_override("background", _bar_back())
+	bars.add_child(_health_bar)
+	_bleed_label = _label(11)
+	_bleed_label.text = " "
+	bars.add_child(_bleed_label)
 
-	var bottom := HBoxContainer.new()
-	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bottom.add_theme_constant_override("separation", 6)
-	col.add_child(bottom)
-	_ammo = _label(26)
-	bottom.add_child(_ammo)
-	_reserve = _label(15)
-	_reserve.add_theme_color_override("font_color", UiTheme.INK2)
-	_reserve.size_flags_vertical = Control.SIZE_SHRINK_END
-	bottom.add_child(_reserve)
-	var gap := Control.new()
-	gap.custom_minimum_size.x = 10
-	bottom.add_child(gap)
-	var info := VBoxContainer.new()
-	info.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	info.add_theme_constant_override("separation", 0)
-	bottom.add_child(info)
+	_ammo_panel = _hud_panel()
+	var col := VBoxContainer.new()
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_theme_constant_override("separation", 1)
+	_ammo_panel.add_child(col)
 	_weapon_name = _label(12)
 	_weapon_name.add_theme_color_override("font_color", UiTheme.BLUE)
-	info.add_child(_weapon_name)
+	_weapon_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	col.add_child(_weapon_name)
+	var counts := HBoxContainer.new()
+	counts.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	counts.alignment = BoxContainer.ALIGNMENT_END
+	counts.add_theme_constant_override("separation", 2)
+	col.add_child(counts)
 	_grenade_lbl = _label(12)
 	_grenade_lbl.add_theme_color_override("font_color", UiTheme.INK2)
-	info.add_child(_grenade_lbl)
+	_grenade_lbl.size_flags_vertical = Control.SIZE_SHRINK_END
+	counts.add_child(_grenade_lbl)
+	var gap := Control.new()
+	gap.custom_minimum_size.x = 12
+	counts.add_child(gap)
+	_ammo = _label(32)
+	counts.add_child(_ammo)
+	_reserve = _label(16)
+	_reserve.add_theme_color_override("font_color", UiTheme.INK2)
+	_reserve.size_flags_vertical = Control.SIZE_SHRINK_END
+	counts.add_child(_reserve)
+	_mag_bar = ProgressBar.new()
+	_mag_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mag_bar.show_percentage = false
+	_mag_bar.custom_minimum_size = Vector2(150, 4)
+	_mag_fill = StyleBoxFlat.new()
+	_mag_fill.bg_color = Color(1, 1, 1, 0.85)
+	_mag_bar.add_theme_stylebox_override("fill", _mag_fill)
+	_mag_bar.add_theme_stylebox_override("background", _bar_back())
+	col.add_child(_mag_bar)
+
+	if touch:
+		_bottom_bar = HBoxContainer.new()
+		_bottom_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_bottom_bar.add_theme_constant_override("separation", 14)
+		_place_bottom(_bottom_bar, Control.PRESET_CENTER_BOTTOM, Vector2(0, -12), Control.GROW_DIRECTION_BOTH)
+		_vitals_panel.size_flags_vertical = Control.SIZE_SHRINK_END
+		_ammo_panel.size_flags_vertical = Control.SIZE_SHRINK_END
+		_bottom_bar.add_child(_vitals_panel)
+		_bottom_bar.add_child(_ammo_panel)
+	else:
+		_place_bottom(_vitals_panel, Control.PRESET_BOTTOM_LEFT, Vector2(16, -16), Control.GROW_DIRECTION_END)
+		_place_bottom(_ammo_panel, Control.PRESET_BOTTOM_RIGHT, Vector2(-16, -16), Control.GROW_DIRECTION_BEGIN)
+
+
+## Dark, see-through plate with a thin top line, as CS2 draws its HUD blocks.
+func _hud_panel() -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.03, 0.04, 0.05, 0.62)
+	style.border_color = Color(1, 1, 1, 0.16)
+	style.border_width_top = 2
+	style.set_corner_radius_all(3)
+	style.content_margin_left = 12
+	style.content_margin_right = 12
+	style.content_margin_top = 6
+	style.content_margin_bottom = 6
+	panel.add_theme_stylebox_override("panel", style)
+	return panel
+
+
+func _bar_back() -> StyleBoxFlat:
+	var back := StyleBoxFlat.new()
+	back.bg_color = Color(1, 1, 1, 0.1)
+	back.set_corner_radius_all(2)
+	return back
+
+
+func _place_bottom(control: Control, preset: Control.LayoutPreset, offset: Vector2, grow: Control.GrowDirection) -> void:
+	_place(control, preset, offset)
+	control.grow_horizontal = grow
+	control.grow_vertical = Control.GROW_DIRECTION_BEGIN
 
 
 func _team_tag(parent: Control, color: Color) -> Label:

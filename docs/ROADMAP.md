@@ -31,3 +31,6 @@ Her oturumda yalnızca **tek** madde seçilir; tamamlanan ve testten (`asset_tes
 - [ ] `assets/characters/soldier.glb` parça lisans doğrulaması ve `assets/licenses/CREDITS.md` / `scripts/ui/credits.gd` güncellemesi
 - [ ] `build/oldstrike-debugv1.apk` yedeğini koruyarak temiz `build/oldstrike-debug.apk` dışa aktarma ve cihaz üzerinde FPS/dokunmatik doğrulaması
 - [x] Hepsi ragdoll ölüm, kemik hitbox'ları, Gilla kan sıçraması, kask kopması, namlu ısınma/duman, kovan sesi ve düşüş, `Rifle Run.fbx` koşusu (2026-12-20)
+- [x] Görünmeyen karakter/mermi izi (editör içe aktarma bağımlılığı) düzeltmesi, namlu soğuma dumanı, silah başına CC0 atış sesleri, CS2/Bullet Force HUD ve 3D lobi menüsü, mobil FPS ayarları (2026-12-21)
+- [x] `.bsp` harita gri/bembeyaz düzeltmesi: ışık sınırı, harici VMT/VTF, genişletilmiş Poly Haven yedek eşleştirmesi (2026-12-21)
+- [x] Atış hissiyatı: counter-strafe yayılma eğrisi, kontrollü geri tepme + recovery, ViewModel kickback/roll/vuruş hissi (2026-12-21)

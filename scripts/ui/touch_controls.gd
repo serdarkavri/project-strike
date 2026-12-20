@@ -6,9 +6,11 @@ extends Control
 const STICK_RADIUS := 85.0
 const DEAD_ZONE := 0.12
 
-## action -> [anchor corner (0..1), offset, radius, label]
+## button -> [anchor corner (0..1), offset, radius, label]. A button presses the action of
+## its name; `fire_left` is a second trigger above the stick, as in mobile shooters.
 const BUTTONS: Dictionary = {
 	"fire": [Vector2(1, 1), Vector2(-150, -190), 62.0, "FIRE"],
+	"fire_left": [Vector2(0, 1), Vector2(96, -330), 44.0, "FIRE"],
 	"aim": [Vector2(1, 1), Vector2(-60, -310), 44.0, "AIM"],
 	"jump": [Vector2(1, 1), Vector2(-52, -90), 42.0, "JUMP"],
 	"crouch": [Vector2(1, 1), Vector2(-165, -62), 38.0, "CROUCH"],
@@ -67,6 +69,8 @@ func _input(event: InputEvent) -> void:
 func _process(_delta: float) -> void:
 	if player == null:
 		return
+	if Settings.auto_fire:
+		queue_redraw()
 	# Dying or reloading must not leave the aim toggle latched.
 	var reloading := player.weapon() != null and player.weapon().is_reloading()
 	if _aim_locked and (not player.alive or reloading):
@@ -74,14 +78,15 @@ func _process(_delta: float) -> void:
 
 
 func _touch_down(finger: int, at: Vector2) -> void:
-	var action := _button_at(at)
-	if action != "":
-		_button_fingers[finger] = action
+	var button := _button_at(at)
+	if button != "":
+		_button_fingers[finger] = button
+		var action := _action_of(button)
 		if action == "aim":
 			_set_aim(not _aim_locked)
 		else:
 			Input.action_press(action)
-		if action == "fire":
+		if button == "fire":
 			_look_fingers[finger] = true
 	elif at.x < size.x * 0.45 and _stick_finger == -1:
 		_stick_finger = finger
@@ -98,9 +103,12 @@ func _touch_up(finger: int) -> void:
 		player.touch_move = Vector2.ZERO
 	_look_fingers.erase(finger)
 	if _button_fingers.has(finger):
-		var action := _button_fingers[finger]
+		var action := _action_of(_button_fingers[finger])
 		_button_fingers.erase(finger)
-		if action != "aim" and not _button_fingers.values().has(action):
+		var still_held := false
+		for other: String in _button_fingers.values():
+			still_held = still_held or _action_of(other) == action
+		if action != "aim" and not still_held:
 			Input.action_release(action)
 
 
@@ -119,8 +127,8 @@ func _update_stick() -> void:
 
 
 func _release_all() -> void:
-	for action: String in _button_fingers.values():
-		Input.action_release(action)
+	for button: String in _button_fingers.values():
+		Input.action_release(_action_of(button))
 	_button_fingers.clear()
 	_look_fingers.clear()
 	_stick_finger = -1
@@ -130,7 +138,13 @@ func _release_all() -> void:
 		player.touch_move = Vector2.ZERO
 
 
+func _action_of(button: String) -> String:
+	return "fire" if button == "fire_left" else button
+
+
 func _is_button_visible(action: String) -> bool:
+	if action == "fire_left":
+		return Settings.left_fire_button
 	if action == "pickup":
 		return player != null and is_instance_valid(player.nearby_pickup)
 	return true
@@ -160,11 +174,13 @@ func _draw() -> void:
 		var centre := _button_centre(action)
 		var radius: float = BUTTONS[action][2] * scale_f
 		var held := _button_fingers.values().has(action) or (action == "aim" and _aim_locked)
+		if action == "fire" and player != null and player.on_target and Settings.auto_fire:
+			held = true
 		var fill := Color(0.18, 0.9, 0.62, 0.55 * alpha_f) if held else Color(0.05, 0.07, 0.1, 0.45 * alpha_f)
 		draw_circle(centre, radius, fill)
 		draw_arc(centre, radius, 0, TAU, 40, Color(1, 1, 1, 0.6 * alpha_f), 2.0, true)
 		var text: String = BUTTONS[action][3]
-		var font_size := int((20 if action == "fire" else 13) * scale_f)
+		var font_size := int((20 if action == "fire" else (16 if action == "fire_left" else 13)) * scale_f)
 		var width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
 		draw_string(font, centre + Vector2(-width * 0.5, font_size * 0.35), text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color(1, 1, 1, 0.9 * alpha_f))
 	var origin := _stick_origin if _stick_finger != -1 else Vector2(170, size.y - 170)

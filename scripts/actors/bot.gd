@@ -10,6 +10,9 @@ const SKILL: Array[Vector3] = [
 	Vector3(0.22, 0.45, 12.0) # Pro
 ]
 const RUN_SPEED := 4.3
+## Chance per decision that a bot in a fight crouches, and how much slower it moves doing so.
+const CROUCH_CHANCE := 0.35
+const CROUCH_SLOWDOWN := 0.55
 const SIGHT_RANGE := 60.0
 const FOV_DOT := 0.25  # about 150 degrees in total
 
@@ -94,11 +97,15 @@ func _think() -> void:
 		_aim_error = Vector3(randf_range(-error, error), randf_range(-error, error) * 0.6, randf_range(-error, error))
 		if randf() < 0.15:
 			_strafe = -_strafe
+		# Duck behind the sights in a fight; stand again when it is over or the target is close.
+		set_crouching(randf() < CROUCH_CHANCE and distance > 7.0)
 		if previous == null and distance > 8.0 and distance < 22.0 and grenades > 0 and randf() < 0.12:
 			var lob := (target.global_position - eye_position()).normalized() + Vector3.UP * distance * 0.012
 			try_grenade(eye_position(), lob.normalized())
-	elif weapon() != null and weapon().ammo < weapon().max_magazine() * 0.4:
-		reload()
+	else:
+		set_crouching(false)
+		if weapon() != null and weapon().ammo < weapon().max_magazine() * 0.4:
+			reload()
 	_pick_destination()
 
 
@@ -207,7 +214,7 @@ func _move(delta: float) -> void:
 		if _has_valid_target():
 			var side := global_basis.x * _strafe
 			wish = (wish * 0.5 + side * 0.8).limit_length(1.0)
-	var speed := RUN_SPEED * move_factor() * (0.7 if _has_valid_target() else 1.0)
+	var speed := RUN_SPEED * move_factor() * (0.7 if _has_valid_target() else 1.0) * (CROUCH_SLOWDOWN if crouching else 1.0)
 	var flat := Vector3(velocity.x, 0, velocity.z).move_toward(wish * speed, 30.0 * delta)
 	velocity.x = flat.x
 	velocity.z = flat.z

@@ -7,6 +7,15 @@ extends RefCounted
 const VBSP_MAGIC := 0x50534256  # "VBSP"
 const SCALE := 0.0254           # Source inches -> metres
 
+## Sun and ambient strength stay inside a range that cannot wash the map out.
+const SUN_MIN := 0.7
+const SUN_MAX := 1.25
+const AMBIENT_MIN := 0.45
+const AMBIENT_MAX := 0.8
+
+## Folders searched for loose .vmt/.vtf files; filled from the .bsp path on every load.
+static var _material_roots: Array[String] = []
+
 const LUMP_ENTITIES := 0
 const LUMP_PLANES := 1
 const LUMP_TEXDATA := 2
@@ -41,6 +50,7 @@ static func dir_to_godot(v: Vector3) -> Vector3:
 
 
 static func load_into(arena: Arena, path: String) -> Dictionary:
+	_material_roots = _find_material_roots(path)
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
 		return {"ok": false, "error": "Cannot open BSP: " + path}
@@ -399,8 +409,12 @@ static func _extract_spawns_and_lighting(arena: Arena, entities: Array[Dictionar
 			var angles := _parse_vec(ent.get("angles", "0 0 0"))
 			var pitch := float(ent.get("pitch", str(-angles.x)))
 			arena._sun.rotation_degrees = Vector3(clampf(pitch, -80.0, -15.0), angles.y - 90.0, 0.0)
-			var lcol := _parse_light_color(ent.get("_light", "255 240 214 200"))
-			arena._sun.light_color = lcol
+			# Hammer light values run into the hundreds; used raw they burn the map white.
+			arena._sun.light_color = _soften(_parse_light_color(ent.get("_light", "255 240 214 200")), 0.3)
+			arena._sun.light_energy = clampf(_parse_light_level(ent.get("_light", "")) / 400.0, SUN_MIN, SUN_MAX)
+			if arena._environment != null and ent.has("_ambient"):
+				arena._environment.ambient_light_color = _soften(_parse_light_color(ent["_ambient"]), 0.45)
+				arena._environment.ambient_light_energy = clampf(_parse_light_level(ent["_ambient"]) / 800.0, AMBIENT_MIN, AMBIENT_MAX)
 		elif cls in ["info_player_counterterrorist", "info_player_terrorist", "info_player_start", "info_player_deathmatch"]:
 			var origin := to_godot(_parse_vec(ent.get("origin", "0 0 0"))) + Vector3.UP * 0.08
 			var angles := _parse_vec(ent.get("angles", "0 0 0"))
@@ -460,27 +474,76 @@ static func _resolve_material(
 	pak: Dictionary,
 	vtf_cache: Dictionary[String, ImageTexture]
 ) -> StandardMaterial3D:
-	var clean_name := mat_name.strip_edges().to_lower()
+	var clean_name := mat_name.strip_edges().to_lower().replace("\\", "/")
 	var vtf_path := _find_vtf_for_material(clean_name, pak)
+	if vtf_path == "":
+		var loose := _find_loose_vtf(clean_name)
+		if loose != "":
+			var loose_key := "file:" + loose
+			if not vtf_cache.has(loose_key):
+				var tex := VtfLoader.load_from_buffer(FileAccess.get_file_as_bytes(loose))
+				if tex != null:
+					vtf_cache[loose_key] = tex
+			if vtf_cache.has(loose_key):
+				return _texture_material(vtf_cache[loose_key])
 	if vtf_path != "":
 		if not vtf_cache.has(vtf_path):
 			var tex := VtfLoader.load_from_buffer(pak[vtf_path] as PackedByteArray)
 			if tex != null:
 				vtf_cache[vtf_path] = tex
 		if vtf_cache.has(vtf_path):
-			var mat := StandardMaterial3D.new()
-			mat.albedo_texture = vtf_cache[vtf_path]
-			mat.roughness = 0.85
-			mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-			return mat
+			return _texture_material(vtf_cache[vtf_path])
 
+	# No texture anywhere: a Poly Haven PBR set that suits the name, never plain white or grey.
 	var kind := _classify_arena_material(clean_name)
 	var tint := Color(
-		clampf(pow(maxf(reflectivity.r, 0.05), 0.45), 0.6, 1.0),
-		clampf(pow(maxf(reflectivity.g, 0.05), 0.45), 0.6, 1.0),
-		clampf(pow(maxf(reflectivity.b, 0.05), 0.45), 0.6, 1.0)
+		clampf(pow(maxf(reflectivity.r, 0.05), 0.45), 0.6, 0.92),
+		clampf(pow(maxf(reflectivity.g, 0.05), 0.45), 0.6, 0.92),
+		clampf(pow(maxf(reflectivity.b, 0.05), 0.45), 0.6, 0.92)
 	)
 	return arena._material(kind, tint)
+
+
+static func _texture_material(texture: ImageTexture) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = texture
+	mat.roughness = 0.85
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	return mat
+
+
+## Folders that can hold a `materials/` tree for the map: beside the .bsp, one level up
+## (ClientMod keeps `maps/` and `materials/` side by side) and the shared strike_maps folder.
+static func _find_material_roots(bsp_path: String) -> Array[String]:
+	var roots: Array[String] = []
+	var dir := bsp_path.get_base_dir()
+	for base: String in [dir, dir.get_base_dir(), "user://maps", "/storage/emulated/0/Download/strike_maps"]:
+		for candidate: String in [base.path_join("materials"), base]:
+			if not roots.has(candidate) and (candidate.ends_with("materials") or candidate == dir):
+				roots.append(candidate)
+	return roots
+
+
+## Finds `<root>/<name>.vtf`, or reads `$basetexture` from `<root>/<name>.vmt`.
+static func _find_loose_vtf(mat_name: String) -> String:
+	for root in _material_roots:
+		var direct := root.path_join(mat_name + ".vtf")
+		if FileAccess.file_exists(direct):
+			return direct
+		var vmt := root.path_join(mat_name + ".vmt")
+		if not FileAccess.file_exists(vmt):
+			continue
+		var re := RegEx.new()
+		re.compile("(?i)\\$basetexture\\s+\"?([^\"\\r\\n\\}]+)\"?")
+		var found := re.search(FileAccess.get_file_as_string(vmt))
+		if found == null:
+			continue
+		var base := found.get_string(1).strip_edges().replace("\\", "/").to_lower().trim_prefix("materials/")
+		for tex_root in _material_roots:
+			var path := tex_root.path_join(base + ".vtf")
+			if FileAccess.file_exists(path):
+				return path
+	return ""
 
 
 static func _find_vtf_for_material(mat_name: String, pak: Dictionary) -> String:
@@ -502,28 +565,36 @@ static func _find_vtf_for_material(mat_name: String, pak: Dictionary) -> String:
 	return ""
 
 
+## Name fragments -> Poly Haven set. The first group with a match wins, so more specific
+## words come first. Anything unknown becomes concrete, so nothing is left white.
+const MATERIAL_KINDS: Array = [
+	["asphalt", ["asphalt", "road", "street", "tarmac", "pavement", "blacktop"]],
+	["roof", ["roof", "corrugated", "shingle"]],
+	["metal", ["metal", "steel", "iron", "container", "door", "trim", "pipe", "vent", "grate", "rail", "fence", "truck", "tank", "chrome"]],
+	["wood", ["wood", "plank", "crate", "plywood", "board", "beam", "pallet", "barrel", "bridge", "furniture", "cabinet", "shelf"]],
+	["brick", ["brick", "cobble", "tile", "paver", "flagstone", "marble", "ceramic"]],
+	["stone", ["stone", "rock", "cliff", "boulder", "granite", "slate", "limestone", "rubble"]],
+	["sand", ["sand", "dust", "desert", "gravel", "beach", "arid"]],
+	["dirt", ["dirt", "grass", "mud", "soil", "ground", "terrain", "blend", "leaves", "field"]],
+	["plaster", ["plaster", "stucco", "paint", "wall", "ceiling", "cement", "adobe"]],
+	["floor", ["floor", "carpet", "linoleum", "lino"]],
+]
+
+
 static func _classify_arena_material(mat_name: String) -> String:
-	if "asphalt" in mat_name or "road" in mat_name or "street" in mat_name or "tarmac" in mat_name:
-		return "asphalt"
-	if "brick" in mat_name or "cobble" in mat_name or "tile" in mat_name:
-		return "brick"
-	if "metal" in mat_name or "steel" in mat_name or "iron" in mat_name or "container" in mat_name or "door" in mat_name or "trim" in mat_name:
-		return "metal"
-	if "roof" in mat_name or "corrugated" in mat_name:
-		return "roof"
-	if "wood" in mat_name or "plank" in mat_name or "crate" in mat_name or "plywood" in mat_name:
-		return "wood" if FileAccess.file_exists("res://assets/textures/wood_color.jpg") else "plaster"
-	if "plaster" in mat_name or "sand" in mat_name or "dust" in mat_name or "stucco" in mat_name:
-		return "plaster"
-	if "floor" in mat_name or "ground" in mat_name or "dirt" in mat_name:
-		return "floor"
+	for entry: Array in MATERIAL_KINDS:
+		for word: String in entry[1]:
+			if word in mat_name:
+				return entry[0] as String
+	if mat_name.begins_with("dev/") or "dev_" in mat_name or "orange" in mat_name or "grid" in mat_name:
+		return "concrete"
 	return "concrete"
 
 
 static func _classify_surface(mat_name: String) -> Effects.Surface:
 	if "metal" in mat_name or "steel" in mat_name or "iron" in mat_name or "container" in mat_name or "roof" in mat_name:
 		return Effects.Surface.METAL
-	if "wood" in mat_name or "plank" in mat_name or "crate" in mat_name:
+	if _classify_arena_material(mat_name) == "wood":
 		return Effects.Surface.WOOD
 	return Effects.Surface.CONCRETE
 
@@ -772,6 +843,18 @@ static func _parse_vec(text: String) -> Vector3:
 	if parts.size() < 3:
 		return Vector3.ZERO
 	return Vector3(float(parts[0]), float(parts[1]), float(parts[2]))
+
+
+## The brightness number after the three colour values of a Hammer `_light` string.
+static func _parse_light_level(text: String) -> float:
+	var parts := text.strip_edges().split(" ", false)
+	return float(parts[3]) if parts.size() >= 4 else 200.0
+
+
+## Pulls a colour part of the way to white and keeps it below full brightness.
+static func _soften(color: Color, amount: float) -> Color:
+	var softened := color.lerp(Color.WHITE, amount)
+	return Color(minf(softened.r, 0.96), minf(softened.g, 0.96), minf(softened.b, 0.96))
 
 
 static func _parse_light_color(text: String) -> Color:

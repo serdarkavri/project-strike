@@ -2,6 +2,11 @@ extends Control
 ## Tactical front end: Play, Loadout (with modular attachments & stats), Settings and Credits.
 
 const NAV_TABS: Array[String] = ["PLAY", "LOADOUT", "SETTINGS"]
+const Backdrop := preload("res://scripts/ui/menu_backdrop.gd")
+## See-through cards so the lobby scene shows behind them.
+const GLASS := Color(0.05, 0.065, 0.085, 0.8)
+## Cards on the Play and Loadout pages keep this width; the middle stays open for the soldiers.
+const CARD_WIDTH := 430.0
 
 var _nav_buttons: Array[Button] = []
 var _pages: Array[Control] = []
@@ -24,6 +29,7 @@ var _stat_vals: Dictionary[String, Label] = {}
 var _loadout_title: Label
 
 var _settings_menu: SettingsMenu
+var _backdrop: SubViewportContainer
 
 
 func _ready() -> void:
@@ -34,6 +40,24 @@ func _ready() -> void:
 	background.color = UiTheme.PAPER
 	add_child(background)
 	background.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	_backdrop = Backdrop.new()
+	add_child(_backdrop)
+	_backdrop.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	# Darkens the edges so the cards stay readable over the scene.
+	var shade := TextureRect.new()
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shade.stretch_mode = TextureRect.STRETCH_SCALE
+	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	var ramp := Gradient.new()
+	ramp.offsets = PackedFloat32Array([0.0, 0.38, 0.62, 1.0])
+	ramp.colors = PackedColorArray([Color(0, 0, 0, 0.72), Color(0, 0, 0, 0.12), Color(0, 0, 0, 0.12), Color(0, 0, 0, 0.72)])
+	var shade_texture := GradientTexture2D.new()
+	shade_texture.gradient = ramp
+	shade_texture.width = 256
+	shade_texture.height = 4
+	shade.texture = shade_texture
+	add_child(shade)
+	shade.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 
 	var margin := MarginContainer.new()
 	for side: String in ["left", "right"]:
@@ -68,7 +92,7 @@ func _ready() -> void:
 
 
 func _build_header(parent: VBoxContainer) -> void:
-	var bar := UiTheme.panel_box(UiTheme.BAND, UiTheme.HAIR, 6, 12)
+	var bar := UiTheme.panel_box(GLASS, UiTheme.HAIR, 6, 12)
 	parent.add_child(bar)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 16)
@@ -129,9 +153,10 @@ func _build_play_page() -> Control:
 	root.add_child(cols)
 
 	# Left card: Match setup
-	var match_card := UiTheme.panel_box(UiTheme.BAND, UiTheme.HAIR, 6, 18)
-	match_card.size_flags_horizontal = SIZE_EXPAND_FILL
+	var match_card := UiTheme.panel_box(GLASS, UiTheme.HAIR, 6, 18)
+	match_card.custom_minimum_size.x = CARD_WIDTH
 	cols.add_child(match_card)
+	cols.add_child(_spacer())
 	var left := VBoxContainer.new()
 	left.add_theme_constant_override("separation", 12)
 	match_card.add_child(left)
@@ -162,8 +187,8 @@ func _build_play_page() -> Control:
 	hc_row.add_child(_hardcore_chk)
 
 	# Right card: Arena & Killstreak Intel
-	var intel_card := UiTheme.panel_box(UiTheme.BAND, UiTheme.HAIR, 6, 18)
-	intel_card.size_flags_horizontal = SIZE_EXPAND_FILL
+	var intel_card := UiTheme.panel_box(GLASS, UiTheme.HAIR, 6, 18)
+	intel_card.custom_minimum_size.x = CARD_WIDTH
 	cols.add_child(intel_card)
 	var right := VBoxContainer.new()
 	right.add_theme_constant_override("separation", 12)
@@ -221,9 +246,10 @@ func _build_loadout_page() -> Control:
 	cols.add_theme_constant_override("separation", 18)
 
 	# Left: Weapon & Perk selection
-	var left_card := UiTheme.panel_box(UiTheme.BAND, UiTheme.HAIR, 6, 16)
-	left_card.size_flags_horizontal = SIZE_EXPAND_FILL
+	var left_card := UiTheme.panel_box(GLASS, UiTheme.HAIR, 6, 16)
+	left_card.custom_minimum_size.x = CARD_WIDTH
 	cols.add_child(left_card)
+	cols.add_child(_spacer())
 	var left := VBoxContainer.new()
 	left.add_theme_constant_override("separation", 10)
 	left_card.add_child(left)
@@ -250,8 +276,8 @@ func _build_loadout_page() -> Control:
 		_slot_btns.append(sbtn)
 
 	# Right: Attachments + Live Stat Bars
-	var right_card := UiTheme.panel_box(UiTheme.BAND, UiTheme.HAIR, 6, 16)
-	right_card.size_flags_horizontal = SIZE_EXPAND_FILL
+	var right_card := UiTheme.panel_box(GLASS, UiTheme.HAIR, 6, 16)
+	right_card.custom_minimum_size.x = CARD_WIDTH
 	cols.add_child(right_card)
 	var right := VBoxContainer.new()
 	right.add_theme_constant_override("separation", 8)
@@ -329,7 +355,16 @@ func _build_stat_row(parent: Control, stat_name: String) -> void:
 	_stat_vals[stat_name] = val
 
 
+func _spacer() -> Control:
+	var gap := Control.new()
+	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gap.size_flags_horizontal = SIZE_EXPAND_FILL
+	return gap
+
+
 func _refresh_loadout_ui() -> void:
+	if _backdrop != null:
+		_backdrop.call("show_loadout", Game.weapon(Game.primary), Game.primary_attachments, Game.weapon(Game.secondary), Game.secondary_attachments)
 	var weapon_id := Game.primary if _editing_slot == 0 else Game.secondary
 	var attach_map := Game.primary_attachments if _editing_slot == 0 else Game.secondary_attachments
 	var data := Game.weapon(weapon_id)

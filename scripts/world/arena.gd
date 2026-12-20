@@ -11,6 +11,7 @@ const SURFACES: Dictionary = {
 	"concrete": Effects.Surface.CONCRETE, "brick": Effects.Surface.CONCRETE, "plaster": Effects.Surface.CONCRETE,
 	"container": Effects.Surface.METAL, "metal": Effects.Surface.METAL, "roof": Effects.Surface.METAL,
 	"wood": Effects.Surface.WOOD, "barrel": Effects.Surface.METAL,
+	"sand": Effects.Surface.CONCRETE, "stone": Effects.Surface.CONCRETE, "dirt": Effects.Surface.CONCRETE,
 	"gas_can": Effects.Surface.METAL, "ammo_box": Effects.Surface.METAL,
 }
 
@@ -95,6 +96,8 @@ func _exit_tree() -> void:
 func _apply_graphics_settings() -> void:
 	if _environment != null:
 		_environment.fog_enabled = Settings.fog_enabled
+		_environment.adjustment_enabled = not is_equal_approx(Settings.brightness, 1.0)
+		_environment.adjustment_brightness = Settings.brightness
 	if _sun != null:
 		_sun.shadow_enabled = Settings.shadows_enabled
 		var shadow_dists := [30.0, 60.0, 90.0]

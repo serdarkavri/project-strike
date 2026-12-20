@@ -28,10 +28,11 @@ var _flash_left := 0.0
 var _smoke: Array[CPUParticles3D] = []
 var _next_smoke := 0
 var _heat := 0.0
-var _glow := 0.0
-var _glow_view: MeshInstance3D
-var _glow_material: StandardMaterial3D
+var _barrel := 0.0
+var _since_shot := 99.0
 var _wisp_wait := 0.0
+var _wisps: Array[CPUParticles3D] = []
+var _next_wisp := 0
 var _laser_beam: MeshInstance3D
 var _laser_dot: MeshInstance3D
 var _laser_color := Color(0, 0, 0, 0)
@@ -44,11 +45,13 @@ const SMOKE_HEAT := 4.0
 const HEAT_MAX := 12.0
 const HEAT_COOL := 5.0
 const SMOKE_PUFFS := 8
-## Barrel glow builds up with every shot and cools slowly; wisps rise while it is hot.
-const GLOW_MAX := 10.0
-const GLOW_COOL := 1.6
-const GLOW_FROM := 3.0
-const WISP_EVERY := 0.35
+## The barrel heats one unit per shot and cools slowly. Once a spray stops on a hot barrel,
+## thin smoke curls up from the muzzle, thicker and longer the hotter the barrel got.
+const BARREL_MAX := 24.0
+const BARREL_COOL := 2.2
+const BARREL_SMOKE_FROM := 5.0
+const WISP_PUFFS := 14
+const WISP_AFTER_SHOT := 0.14
 
 
 static func build(weapon: WeaponData, attach_ids: Dictionary = {}) -> WeaponModel:
@@ -333,7 +336,8 @@ func set_bolt(amount: float) -> void:
 
 func fire_flash(with_light: bool) -> void:
 	_heat = minf(_heat + 1.0, HEAT_MAX)
-	_glow = minf(_glow + 0.9, GLOW_MAX)
+	_barrel = minf(_barrel + 1.0, BARREL_MAX)
+	_since_shot = 0.0
 	if _heat >= SMOKE_HEAT:
 		_puff()
 	if is_suppressed:
@@ -353,11 +357,10 @@ func fire_flash(with_light: bool) -> void:
 func _process(delta: float) -> void:
 	if _heat > 0.0:
 		_heat = maxf(_heat - delta * HEAT_COOL, 0.0)
-	if _glow > 0.0:
-		_glow = maxf(_glow - delta * GLOW_COOL, 0.0)
-		_update_glow(delta)
-	elif _glow_view != null and _glow_view.visible:
-		_glow_view.visible = false
+	_since_shot += delta
+	if _barrel > 0.0:
+		_barrel = maxf(_barrel - delta * BARREL_COOL, 0.0)
+		_barrel_smoke(delta)
 	if _flash_left > 0.0:
 		_flash_left -= delta
 		if _flash_left <= 0.0:
@@ -397,7 +400,7 @@ func make_first_person(fov := 75.0) -> void:
 	is_first_person = true
 	_fp_materials = prepare_first_person(self, fov)
 	_build_smoke()
-	_build_glow()
+	_build_wisps()
 
 
 func set_fov_override(fov: float) -> void:
@@ -474,41 +477,77 @@ func _build_flash() -> void:
 
 ## Faint smoke off the muzzle during sustained fire, one small burst per shot.
 ## A steady emitter draws its unborn particles as a black ball on the muzzle.
-## Hot barrel: a faint red-orange sleeve over the front of the barrel and thin smoke rising off it.
-func _update_glow(delta: float) -> void:
-	if _glow_view == null or Settings.particles_quality == 0:
+## Smoke off a hot barrel: puffs start once the shooting stops and thin out as it cools.
+func _barrel_smoke(delta: float) -> void:
+	if _wisps.is_empty() or Settings.particles_quality == 0 or _since_shot < WISP_AFTER_SHOT:
 		return
-	var heat := clampf((_glow - GLOW_FROM) / (GLOW_MAX - GLOW_FROM), 0.0, 1.0)
-	_glow_view.visible = heat > 0.0
-	if heat <= 0.0:
+	if _barrel < BARREL_SMOKE_FROM or not is_visible_in_tree():
 		return
-	_glow_material.albedo_color = Color(1.0, 0.32 + 0.2 * heat, 0.08, 0.1 + 0.4 * heat)
 	_wisp_wait -= delta
-	if _wisp_wait <= 0.0 and is_visible_in_tree():
-		_wisp_wait = WISP_EVERY
-		_puff()
+	if _wisp_wait > 0.0:
+		return
+	var heat := clampf((_barrel - BARREL_SMOKE_FROM) / (BARREL_MAX - BARREL_SMOKE_FROM), 0.0, 1.0)
+	_wisp_wait = lerpf(0.22, 0.07, heat) * randf_range(0.8, 1.25)
+	var wisp := _wisps[_next_wisp]
+	_next_wisp = (_next_wisp + 1) % _wisps.size()
+	var ramp := wisp.color_ramp
+	ramp.set_color(0, Color(0.86, 0.86, 0.88, 0.0))
+	ramp.set_color(1, Color(0.86, 0.86, 0.88, lerpf(0.12, 0.3, heat)))
+	ramp.set_color(2, Color(0.86, 0.86, 0.88, 0.0))
+	wisp.visible = true
+	wisp.restart()
+	wisp.emitting = true
 
 
-func _build_glow() -> void:
-	_glow_material = StandardMaterial3D.new()
-	_glow_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_glow_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_glow_material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	var tube := CylinderMesh.new()
-	tube.top_radius = 0.019
-	tube.bottom_radius = 0.019
-	tube.height = 0.17
-	tube.radial_segments = 10
-	tube.rings = 1
-	tube.material = _glow_material
-	_glow_view = MeshInstance3D.new()
-	_glow_view.name = "BarrelGlow"
-	_glow_view.mesh = tube
-	_glow_view.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_glow_view.rotation.x = PI * 0.5
-	_glow_view.position = muzzle_point + Vector3(0, 0, 0.12)
-	_glow_view.visible = false
-	add_child(_glow_view)
+func _build_wisps() -> void:
+	var grow := Curve.new()
+	grow.max_value = 3.0
+	grow.add_point(Vector2(0.0, 0.35))
+	grow.add_point(Vector2(1.0, 2.6))
+	var material := StandardMaterial3D.new()
+	material.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	material.vertex_color_use_as_albedo = true
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_texture = Effects.soft_texture()
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE * 0.06
+	quad.material = material
+	for i in WISP_PUFFS:
+		# Each wisp has its own ramp so its strength can follow the barrel heat.
+		var fade := Gradient.new()
+		fade.offsets = PackedFloat32Array([0.0, 0.15, 1.0])
+		fade.colors = PackedColorArray([Color(0.86, 0.86, 0.88, 0.0), Color(0.86, 0.86, 0.88, 0.2), Color(0.86, 0.86, 0.88, 0.0)])
+		var wisp := CPUParticles3D.new()
+		wisp.name = "BarrelWisp%d" % i
+		wisp.emitting = false
+		wisp.one_shot = true
+		wisp.explosiveness = 1.0
+		wisp.amount = 4
+		wisp.lifetime = 2.2
+		wisp.local_coords = false
+		# Straight up in the world, whatever way the gun points.
+		wisp.particle_flag_align_y = false
+		wisp.direction = Vector3.UP
+		wisp.spread = 12.0
+		wisp.initial_velocity_min = 0.05
+		wisp.initial_velocity_max = 0.14
+		wisp.gravity = Vector3(randf_range(-0.04, 0.04), 0.22, randf_range(-0.04, 0.04))
+		wisp.damping_min = 0.02
+		wisp.damping_max = 0.06
+		wisp.angle_max = 360.0
+		wisp.angular_velocity_min = -40.0
+		wisp.angular_velocity_max = 40.0
+		wisp.scale_amount_min = 0.7
+		wisp.scale_amount_max = 1.1
+		wisp.scale_amount_curve = grow
+		wisp.color_ramp = fade
+		wisp.mesh = quad
+		wisp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		wisp.position = muzzle_point + Vector3(0, 0.004, 0.012)
+		wisp.visible = false
+		add_child(wisp)
+		_wisps.append(wisp)
 
 
 func _build_smoke() -> void:

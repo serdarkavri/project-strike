@@ -31,6 +31,10 @@ window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/handheld/orientation=4
 
+[input_devices]
+
+sensors/enable_gyroscope=true
+
 [layer_names]
 
 3d_physics/layer_1="world"

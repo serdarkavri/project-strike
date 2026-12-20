@@ -5,9 +5,6 @@ extends Combatant
 const WALK_SPEED := 5.0
 const SPRINT_SPEED := 7.6
 const CROUCH_SPEED := 2.6
-const SLIDE_SPEED := 10.5
-const SLIDE_JUMP_SPEED := 8.8
-const SLIDE_TIME := 0.7
 const JUMP_VELOCITY := 7.0
 const GROUND_ACCEL := 55.0
 const AIR_ACCEL := 11.0
@@ -17,6 +14,10 @@ const TOUCH_SENSITIVITY := 0.0042
 ## Set every frame by TouchControls; zero on desktop.
 var touch_move := Vector2.ZERO
 var aiming := false
+## True while the crosshair rests on a living enemy (phone helpers only).
+var on_target := false
+## Aim assist keeps this share of the look speed over an enemy.
+const ASSIST_SLOWDOWN := 0.55
 var sprinting := false
 var nearby_pickup: DroppedWeapon = null
 
@@ -25,6 +26,12 @@ var _recoil := 0.0
 var _recoil_yaw := 0.0
 var _recoil_pending := Vector2.ZERO
 var _aim_punch := Vector2.ZERO
+## Pitch the recoil has pushed the real aim up by. It flows back after the trigger is released,
+## and a pull-down by the player pays it off first, as in CS.
+var _climb := 0.0
+## Recovery speed (1/s) once the spray has stopped for RECOVER_AFTER seconds.
+const RECOVER_RATE := 5.5
+const RECOVER_AFTER := 0.12
 var _step_distance := 0.0
 var _semi_auto_ready := true
 var _look_input := Vector2.ZERO
@@ -34,9 +41,6 @@ var _fall_speed := 0.0
 var _was_on_floor := true
 var _shake_time := 0.0
 var _death_time := 0.0
-var _slide_left := 0.0
-var _slide_jump_left := 0.0
-var _slide_direction := Vector3.ZERO
 var _hurt_from := Vector3.ZERO
 var _aim_toggled := false
 var _last_vm_speed := 0.0
@@ -83,6 +87,7 @@ func spawn_at(point: Transform3D, loadout: Array[WeaponData], attach_maps: Array
 	_pitch = 0.0
 	_recoil = 0.0
 	_recoil_yaw = 0.0
+	_climb = 0.0
 	_aim_punch = Vector2.ZERO
 	aiming = false
 	_aim_toggled = false
@@ -90,8 +95,6 @@ func spawn_at(point: Transform3D, loadout: Array[WeaponData], attach_maps: Array
 	head.rotation = Vector3.ZERO
 	_trauma = 0.0
 	_death_time = 0.0
-	_slide_left = 0.0
-	_slide_jump_left = 0.0
 	_recoil_pending = Vector2.ZERO
 	nearby_pickup = null
 	view_model.visible = true
@@ -115,9 +118,15 @@ func look(amount: Vector2, is_touch: bool = false) -> void:
 	var sens := Settings.touch_sensitivity if is_touch else Settings.sensitivity
 	if aiming:
 		sens *= Settings.ads_sensitivity
+	if is_touch and on_target and Settings.aim_assist:
+		sens *= ASSIST_SLOWDOWN
 	var y_sign := -1.0 if Settings.invert_y else 1.0
 	rotation.y -= amount.x * sens * zoom
-	_pitch = clampf(_pitch - amount.y * sens * zoom * y_sign, -1.5, 1.5)
+	var pitch_change := -amount.y * sens * zoom * y_sign
+	_pitch = clampf(_pitch + pitch_change, -1.5, 1.5)
+	# Pulling the view down against the climb pays it off, so it does not also spring back.
+	if pitch_change < 0.0 and _climb > 0.0:
+		_climb = maxf(_climb + pitch_change, 0.0)
 	_look_input += amount
 
 
@@ -146,7 +155,9 @@ func current_recoil_offset() -> Vector2:
 
 func _physics_process(delta: float) -> void:
 	var can_act := alive and controller != null and controller.is_live()
-	var trigger := can_act and Input.is_action_pressed("fire")
+	_check_target(can_act)
+	_gyro_look(delta, can_act)
+	var trigger := can_act and (Input.is_action_pressed("fire") or _auto_trigger())
 	tick(delta, trigger)
 	if not alive:
 		nearby_pickup = null
@@ -159,6 +170,40 @@ func _physics_process(delta: float) -> void:
 	_update_view(delta)
 	if can_act:
 		_handle_fire(trigger)
+
+
+## Phone helpers look along the crosshair for a living enemy.
+func _check_target(can_act: bool) -> void:
+	on_target = false
+	if not can_act or not Game.uses_touch() or not (Settings.auto_fire or Settings.aim_assist) or weapon() == null:
+		return
+	var origin := camera.global_position
+	var hit := _raycast(origin, origin + _forward() * weapon().effective_range())
+	if hit and hit.collider is Combatant:
+		var target := hit.collider as Combatant
+		on_target = target.alive and is_enemy(target)
+
+
+## Auto fire pulls the trigger on target; semi-automatic guns get a fresh pull every other tick.
+func _auto_trigger() -> bool:
+	if not Settings.auto_fire or not on_target or weapon() == null or weapon().is_reloading():
+		return false
+	return weapon().data.automatic or Engine.get_physics_frames() % 2 == 0
+
+
+## Tilting the phone turns the view: around the screen's up axis for yaw, its side axis for pitch.
+func _gyro_look(delta: float, can_act: bool) -> void:
+	if not can_act or Settings.gyro_mode == 0 or not Game.uses_touch():
+		return
+	if Settings.gyro_mode == 1 and not aiming:
+		return
+	var rate := Input.get_gyroscope()
+	if rate.length_squared() < 0.0004:
+		return
+	var zoom := camera.fov / maxf(Settings.fov, 1.0)
+	var y_sign := -1.0 if Settings.invert_y else 1.0
+	rotation.y += rate.y * delta * Settings.gyro_sensitivity * zoom
+	_pitch = clampf(_pitch + rate.x * delta * Settings.gyro_sensitivity * zoom * y_sign, -1.5, 1.5)
 
 
 func _scan_pickup() -> void:
@@ -206,13 +251,11 @@ func _handle_actions() -> void:
 		equip_dropped_weapon(nearby_pickup)
 		nearby_pickup = null
 	if Input.is_action_just_pressed("crouch"):
-		if sprinting and is_on_floor() and _slide_left <= 0.0:
-			_start_slide()
-		elif Settings.toggle_crouch:
+		if Settings.toggle_crouch:
 			set_crouching(not crouching)
 		else:
 			set_crouching(true)
-	elif not Settings.toggle_crouch and Input.is_action_just_released("crouch") and _slide_left <= 0.0:
+	elif not Settings.toggle_crouch and Input.is_action_just_released("crouch"):
 		set_crouching(false)
 	if Input.is_action_just_pressed("melee") and try_melee(camera.global_position, _forward()):
 		view_model.melee()
@@ -245,11 +288,8 @@ func _move(delta: float, can_act: bool) -> void:
 		if touch_move != Vector2.ZERO:
 			input = touch_move
 	var wants_sprint := Input.is_action_pressed("sprint") or touch_move.y < -0.92
-	sprinting = wants_sprint and input.y < -0.5 and not aiming and not Input.is_action_pressed("fire")
-	_slide_left = maxf(_slide_left - delta, 0.0)
-	_slide_jump_left = maxf(_slide_jump_left - delta, 0.0)
-	if sprinting and crouching and _slide_left <= 0.0:
-		set_crouching(false)
+	# Crouching ends a sprint: the player walks low instead of sliding.
+	sprinting = wants_sprint and input.y < -0.5 and not aiming and not crouching and not Input.is_action_pressed("fire")
 	var speed := WALK_SPEED
 	if crouching:
 		speed = CROUCH_SPEED
@@ -259,30 +299,15 @@ func _move(delta: float, can_act: bool) -> void:
 		speed *= 0.6
 	var target := (basis * Vector3(input.x, 0, input.y)) * speed * move_factor()
 	var accel := GROUND_ACCEL if is_on_floor() else AIR_ACCEL
-	if _slide_left > 0.0:
-		target = _slide_direction * lerpf(CROUCH_SPEED, SLIDE_SPEED, sqrt(_slide_left / SLIDE_TIME)) * move_factor()
-		accel = 90.0
-	elif not is_on_floor() and _slide_jump_left > 0.0:
-		# Preserve slide-jump momentum in air (~15% faster than sprint).
-		var current_flat := Vector3(velocity.x, 0, velocity.z)
-		if current_flat.length() > SLIDE_JUMP_SPEED * move_factor():
-			target = current_flat.normalized() * SLIDE_JUMP_SPEED * move_factor()
-			accel = 4.0
 	var flat := Vector3(velocity.x, 0, velocity.z).move_toward(target, accel * delta)
 	velocity.x = flat.x
 	velocity.z = flat.z
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
 	elif can_act and Input.is_action_just_pressed("jump"):
-		if crouching and _slide_left <= 0.0:
+		if crouching:
 			set_crouching(false)
 		else:
-			if _slide_left > 0.0:
-				_slide_jump_left = 0.65
-				velocity.x = _slide_direction.x * SLIDE_JUMP_SPEED * move_factor()
-				velocity.z = _slide_direction.z * SLIDE_JUMP_SPEED * move_factor()
-			_slide_left = 0.0
-			set_crouching(false)
 			velocity.y = JUMP_VELOCITY
 	_fall_speed = maxf(-velocity.y, 0.0)
 	move_and_slide()
@@ -294,19 +319,8 @@ func _move(delta: float, can_act: bool) -> void:
 		_step_distance += flat.length() * delta
 		if _step_distance > 2.3:
 			_step_distance = 0.0
-			if not crouching and _slide_left <= 0.0:
+			if not crouching:
 				Sfx.play(&"step", randf_range(0.9, 1.1), -10.0)
-
-
-## Sprint + crouch: a short, fast, low slide in the running direction.
-func _start_slide() -> void:
-	_slide_left = SLIDE_TIME
-	_slide_direction = Vector3(velocity.x, 0, velocity.z).normalized()
-	if _slide_direction.length_squared() < 0.01:
-		_slide_direction = -basis.z
-	set_crouching(true)
-	view_model.land(5.0)
-	Sfx.play(&"step", 0.6, -2.0)
 
 
 func _update_view(delta: float) -> void:
@@ -315,20 +329,26 @@ func _update_view(delta: float) -> void:
 	var step := _recoil_pending * (1.0 - exp(-32.0 * delta))
 	_recoil_pending -= step
 	_pitch = clampf(_pitch + step.y * 0.45, -1.5, 1.5)
+	_climb += step.y * 0.45
 	_recoil += step.y * 0.55
+	if _climb > 0.0 and clock - last_shot_at > RECOVER_AFTER:
+		# Smooth return to where the gun was first aimed, fast at first and easing out.
+		var back := minf(_climb, _climb * (1.0 - exp(-RECOVER_RATE * delta)) + 0.0004)
+		_pitch -= back
+		_climb -= back
 	_recoil_yaw += step.x * 0.5
 	rotation.y += step.x
 	_recoil = lerpf(_recoil, 0.0, 1.0 - exp(-8.0 * delta))
 	_recoil_yaw = lerpf(_recoil_yaw, 0.0, 1.0 - exp(-8.0 * delta))
 	_aim_punch = _aim_punch.lerp(Vector2.ZERO, 1.0 - exp(-16.0 * delta))
 	var flat := basis.inverse() * velocity
-	_roll = lerpf(_roll, 0.05 if _slide_left > 0.0 else -flat.x * 0.0032 * (0.3 if aiming else 1.0), 1.0 - exp(-8.0 * delta))
+	_roll = lerpf(_roll, -flat.x * 0.0032 * (0.3 if aiming else 1.0), 1.0 - exp(-8.0 * delta))
 	head.rotation = Vector3(clampf(_pitch + _recoil + _aim_punch.y, -1.55, 1.55), _aim_punch.x, _roll)
 	_apply_shake(delta)
 	_last_vm_speed = Vector2(velocity.x, velocity.z).length()
 	_last_vm_on_floor = is_on_floor()
 	var base_fov := Settings.fov
-	var hip_fov := base_fov + (8.0 if _slide_left > 0.0 else (4.0 if sprinting else 0.0))
+	var hip_fov := base_fov + (4.0 if sprinting else 0.0)
 	var blend := smoothstep(0.0, 1.0, view_model.aim_blend)
 	var target_ads_fov := weapon().effective_aim_fov() * Settings.ads_fov_scale if weapon() != null else base_fov * 0.7
 	camera.fov = lerpf(camera.fov, lerpf(hip_fov, target_ads_fov, blend), 1.0 - exp(-26.0 * delta))
@@ -340,7 +360,7 @@ func _process(delta: float) -> void:
 	var show_vm := alive and not is_scoped()
 	view_model.visible = show_vm
 	if show_vm and is_instance_valid(view_model) and view_model.gun != null:
-		view_model.update(delta, _look_input, 0.0 if _slide_left > 0.0 else _last_vm_speed, aiming, sprinting and _slide_left <= 0.0, _last_vm_on_floor)
+		view_model.update(delta, _look_input, _last_vm_speed, aiming, sprinting, _last_vm_on_floor)
 		_look_input = Vector2.ZERO
 		var vm_blend := smoothstep(0.0, 1.0, view_model.aim_blend)
 		var hip_vm_fov := Settings.viewmodel_fov
@@ -404,9 +424,11 @@ func _on_shot_fired(data: WeaponData) -> void:
 	var state := weapon()
 	var rec := state.effective_recoil() if state != null else data.recoil
 	var spray_sway := sin(float(_spray_shots) * 0.85) * 0.35 if _spray_shots > 4 else randf_range(-0.35, 0.35)
-	_recoil_pending += Vector2(spray_sway, 1.15) * deg_to_rad(rec) * damp
+	# Controlled climb: the first bullets kick lightly, the pattern builds over about eight shots.
+	var build := lerpf(0.7, 1.15, clampf(float(_spray_shots - 1) / 8.0, 0.0, 1.0))
+	_recoil_pending += Vector2(spray_sway, 1.15) * deg_to_rad(rec) * damp * build
 	shake(0.07 + rec * 0.05)
-	view_model.fire(data, rec / maxf(data.recoil, 0.01))
+	view_model.fire(data, rec / maxf(data.recoil, 0.01), _spray_shots)
 	if not is_scoped():
 		var side := (camera.global_basis.x - camera.global_basis.z * 0.45).normalized()
 		controller.effects.eject_casing(view_model.ejector_position(), side, velocity)
@@ -423,3 +445,4 @@ func _on_hurt(amount: float, from: Vector3) -> void:
 
 func _on_landed_hit(headshot: bool, killed: bool) -> void:
 	Sfx.play_hit_confirm(headshot, killed)
+	view_model.hit_feedback(headshot, killed)

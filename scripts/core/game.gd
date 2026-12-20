@@ -179,8 +179,12 @@ func is_team_mode() -> bool:
 	return mode == Mode.TEAM_DEATHMATCH or mode == Mode.CONQUEST
 
 
+## Tests and screenshots can ask for the phone layout on a desktop.
+var force_touch := false
+
+
 func uses_touch() -> bool:
-	return DisplayServer.is_touchscreen_available()
+	return force_touch or DisplayServer.is_touchscreen_available()
 
 
 func apply_volume() -> void:

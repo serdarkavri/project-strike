@@ -21,7 +21,7 @@ var _dmg_popups: Array[Dictionary] = []
 
 
 func show_hitmarker(headshot: bool, killed: bool) -> void:
-	if Settings.hardcore_mode:
+	if Settings.hardcore_mode or not Settings.show_hit_markers:
 		return
 	_hit_left = 0.42 if killed else 0.22
 	_hit_size = 1.9 if killed else 1.45

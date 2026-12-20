@@ -4,6 +4,8 @@ extends Node3D
 
 const SOLDIER := preload("res://assets/characters/soldier.glb")
 const ANIMATIONS := preload("res://assets/characters/soldier_anims.res")
+## Preloaded by path so the rig compiles even where the editor has not registered the class yet.
+const HelmetCutter := preload("res://scripts/actors/helmet_split.gd")
 ## Clip order for a direction index: forward, then clockwise seen from above.
 const DIRECTIONS: Array[String] = ["F", "FR", "R", "BR", "B", "BL", "L", "FL"]
 ## Below this the soldier walks, above it runs; the sprint clip starts at SPRINT_FROM.
@@ -378,7 +380,7 @@ func _effects() -> Effects:
 ## Cuts the helmet out of the body mesh so it can come off.
 func _split_helmet() -> void:
 	for view: MeshInstance3D in _model.find_children("*", "MeshInstance3D", true, false):
-		var parts := HelmetSplit.split(view.mesh as ArrayMesh, view.skin)
+		var parts: Dictionary = HelmetCutter.split(view.mesh as ArrayMesh, view.skin)
 		if parts.is_empty():
 			continue
 		view.mesh = parts.body
@@ -432,9 +434,13 @@ func pop_helmet(push: Vector3) -> void:
 	while _helmets.size() > MAX_HELMETS:
 		var old: RigidBody3D = _helmets.pop_front()
 		old.queue_free()
-	get_tree().create_timer(14.0).timeout.connect(func() -> void:
-		if is_instance_valid(body):
-			body.queue_free())
+	# The timer lives on the helmet, so it goes away with the match.
+	var life := Timer.new()
+	life.wait_time = 14.0
+	life.one_shot = true
+	life.autostart = true
+	life.timeout.connect(body.queue_free)
+	body.add_child(life)
 
 
 ## The authored fall that matches where the bullet came from.
