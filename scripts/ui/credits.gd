@@ -24,7 +24,9 @@ const MODELS: Array = [
 	["Road barriers", "Concrete Barrier", "Erroratten", "https://sketchfab.com/3d-models/concrete-barrier-afaab6285c484c36aab250e06727d471"],
 ]
 const OTHERS: Array[String] = [
-	"Body animation: Quaternius, Universal Animation Library (CC0), Mixamo-compatible rig",
+	"Soldier body animation: Mixamo (Adobe) Pro Rifle Pack, retargeted to the soldier rig with tools/build_anims.gd",
+	"Blood splat atlas: Gilla Blood Splatter VFX",
+	"Casing drop sound: sesefektleri.com",
 	"Tactical props (fuel cans & ammo boxes): Quaternius LowPoly FPS / itch.io & Poly Pizza (CC0)",
 	"PBR Textures (Poly Haven, CC0 1K): asphalt_02, red_brick_03, concrete_floor_worn_001, concrete_wall_008, plastered_wall_04, metal_plate, corrugated_iron_02",
 	"Sounds: OpenGameArt.org, The Free Firearm Sound Library, 100 CC0 SFX, 100 CC0 metal and wood SFX, "

@@ -62,6 +62,11 @@ var last_damage_at: Dictionary[Combatant, float] = {}
 
 var _last_hit_impulse := Vector3.ZERO
 var _last_hit_zone := &"chest"
+## True when the killing blow was an explosion, which throws the body around.
+var _last_hit_blast := false
+## Ragdoll body that took the killing shot, and how many shots have hit the head so far.
+var _last_hit_bone := &""
+var _head_hits := 0
 var _wound_local := Vector3(0, 1.0, 0)
 var _bleed_timer := 0.0
 var _was_bleeding := false
@@ -106,6 +111,9 @@ func spawn_at(point: Transform3D, loadout: Array[WeaponData], attach_maps: Array
 	_spray_decay = 0.0
 	_last_hit_impulse = Vector3.ZERO
 	_last_hit_zone = &"chest"
+	_last_hit_blast = false
+	_last_hit_bone = &""
+	_head_hits = 0
 	_wound_local = Vector3(0, 1.0, 0)
 	_bleed_timer = 0.0
 	_was_bleeding = false
@@ -410,6 +418,10 @@ func _damage_target(target: Combatant, amount: float, headshot: bool, weapon_nam
 		damage_dealt.emit(amount, hit_pos, headshot, not target.alive)
 
 
+## Damage share by body part; the head has its own multiplier per weapon.
+const ZONE_DAMAGE := {&"stomach": 1.1, &"arm": 0.85, &"leg": 0.75}
+
+
 func _fire_ray(origin: Vector3, direction: Vector3, data: WeaponData, show_tracer: bool) -> void:
 	var state := weapon()
 	var dmg_base := state.effective_damage() if (state != null and state.data == data) else data.damage
@@ -427,24 +439,37 @@ func _fire_ray(origin: Vector3, direction: Vector3, data: WeaponData, show_trace
 			controller.effects.impact(hit_pos, hit_norm, hit.collider.get_meta("surface", Effects.Surface.CONCRETE))
 			hit = _raycast(probe_start, end)
 			wall_pen_mult = 0.55
+	# Bots are tested against their real body parts; a shot that passes between them flies on.
+	var body_hit := {}
+	if hit and hit.collider is Bot and (hit.collider as Bot).alive and is_instance_valid((hit.collider as Bot).rig):
+		body_hit = (hit.collider as Bot).rig.hitbox_ray(origin, direction, origin.distance_to(hit.position) + 1.0)
+		if body_hit.is_empty():
+			hit = _raycast(origin, end, WORLD_MASK)
 	if hit:
 		end = hit.position
+		if not body_hit.is_empty():
+			end = body_hit.point
 		if hit.collider is Combatant:
 			var target := hit.collider as Combatant
 			var zone := &"chest"
 			var headshot := false
-			if target is Bot and is_instance_valid((target as Bot).rig):
-				zone = (target as Bot).rig.hit_zone_for_point(end)
+			if not body_hit.is_empty():
+				zone = body_hit.zone
 				headshot = zone == &"head"
+				target._last_hit_bone = body_hit.bone
 			else:
 				headshot = end.y - target.global_position.y > target.body_height() - 0.36
 				zone = &"head" if headshot else &"chest"
 			var travelled := origin.distance_to(end) / range_max
 			var falloff := remap(clampf(travelled, 0.5, 1.0), 0.5, 1.0, 1.0, 0.6)
-			var zone_mult := data.headshot_multiplier if headshot else 1.0
+			var zone_mult: float = data.headshot_multiplier if headshot else float(ZONE_DAMAGE.get(zone, 1.0))
 			var amount := dmg_base * falloff * zone_mult * wall_pen_mult
 			target._last_hit_impulse = direction * clampf(amount * 0.16, 4.0, 20.0)
 			target._last_hit_zone = zone
+			if headshot:
+				target._head_hits += 1
+				if target is Bot and is_instance_valid((target as Bot).rig):
+					(target as Bot).rig.head_hit(target._head_hits, direction)
 			target._wound_local = target.to_local(end)
 			_damage_target(target, amount, headshot, data.display_name, end)
 			controller.effects.blood(end, -direction, headshot or not target.alive)

@@ -54,4 +54,5 @@ static func explode(root: Effects, at: Vector3, radius: float, damage: float, ow
 			var blast_dir := (target.chest_position() - at).normalized()
 			target._last_hit_impulse = (blast_dir + Vector3.UP * 0.45).normalized() * 14.0
 			target._last_hit_zone = &"chest"
+			target._last_hit_blast = true
 			target.take_damage(damage * (1.0 - 0.75 * distance / radius), owner_, false, label, at)

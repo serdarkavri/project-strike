@@ -18,7 +18,7 @@ const NAMES: Array[String] = [
 	"hit_wood_0", "hit_wood_1", "hit_wood_2", "hit_flesh_0", "hit_flesh_1", "hit_flesh_2",
 	"hit_concrete_0", "hit_concrete_1", "hit_concrete_2", "hit_helmet", "hit_armour",
 	"knife_swing_0", "knife_swing_1", "knife_hit", "explosion",
-	"reload_rifle", "reload_pistol", "reload_shell", "dry", "marker", "marker_head", "marker_kill",
+	"reload_rifle", "reload_pistol", "reload_shell", "dry", "casing", "marker", "marker_head", "marker_kill",
 ]
 
 var _streams: Dictionary[StringName, Array] = {}

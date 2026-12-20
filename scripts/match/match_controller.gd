@@ -39,8 +39,9 @@ const STREAK_NUKE := 25
 
 const TEAM_NAMES: Array[String] = ["BLUE", "RED"]
 const TEAM_COLORS: Array[Color] = [Color(0.2, 0.42, 0.75), Color(0.75, 0.22, 0.18)]
-## Uniform cloth, darker than the HUD colours so soldiers sit in the scene.
-const UNIFORM_COLORS: Array[Color] = [Color(0.3, 0.42, 0.62), Color(0.62, 0.3, 0.25)]
+## Uniform tint over the soldier texture: team 0 and every second bot in free for all are
+## black, team 1 and the others are green. The HUD colours above stay blue and red.
+const UNIFORM_COLORS: Array[Color] = [Color(0.3, 0.3, 0.3), Color(0.4, 0.62, 0.3)]
 const BOT_NAMES: Array[String] = [
 	"Viper", "Atlas", "Nomad", "Echo", "Rook", "Sable", "Kestrel", "Onyx",
 	"Drift", "Cobalt", "Flint", "Cipher", "Vector", "Talon", "Ghost", "spectre",
@@ -143,7 +144,8 @@ func objective_for(bot: Combatant) -> Vector3:
 	return best
 
 
-func spawn_dropped_weapon(state: WeaponState, at: Transform3D, throw_vel: Vector3) -> void:
+## `held` means `at` is the pose of the gun in the hands, so it keeps that pose as it leaves them.
+func spawn_dropped_weapon(state: WeaponState, at: Transform3D, throw_vel: Vector3, held := false, spin := Vector3.ZERO) -> void:
 	if state == null or state.data == null or not is_inside_tree():
 		return
 	var valid_list: Array[DroppedWeapon] = []
@@ -155,7 +157,9 @@ func spawn_dropped_weapon(state: WeaponState, at: Transform3D, throw_vel: Vector
 		var oldest: DroppedWeapon = _dropped.pop_front() as DroppedWeapon
 		if is_instance_valid(oldest):
 			oldest.queue_free()
-	var pickup := DroppedWeapon.create(state, at, throw_vel)
+	if held:
+		at = at.orthonormalized() * Transform3D(Basis(Vector3.BACK, -PI * 0.5), Vector3.ZERO)
+	var pickup := DroppedWeapon.create(state, at, throw_vel, spin)
 	pickup.add_to_group("dropped_weapons")
 	effects.add_child(pickup)
 	_dropped.append(pickup)
@@ -238,6 +242,7 @@ func _detonate_nuke() -> void:
 	for other in combatants:
 		if other.alive and (nuke_caller == null or nuke_caller.is_enemy(other)):
 			other._last_hit_impulse = Vector3.UP * 18.0
+			other._last_hit_blast = true
 			other.take_damage(500.0, nuke_caller, false, "Tactical Nuke", Vector3.ZERO)
 	_finish(nuke_caller)
 
@@ -252,7 +257,7 @@ func _create_combatants() -> void:
 		bot.display_name = BOT_NAMES[i % BOT_NAMES.size()]
 		bot.perk = (randi() % Game.PERK_NAMES.size()) as Game.Perk
 		_register(bot, (i + 1) % 2 if Game.is_team_mode() else -1)
-		bot.set_body_color(UNIFORM_COLORS[bot.team] if bot.team >= 0 else Color.from_hsv(float(i) / 19.0, 0.42, 0.62))
+		bot.set_body_color(UNIFORM_COLORS[bot.team if bot.team >= 0 else i % 2])
 
 
 func _register(combatant: Combatant, team: int) -> void:

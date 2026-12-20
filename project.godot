@@ -39,6 +39,10 @@ window/handheld/orientation=4
 3d_physics/layer_4="ragdoll"
 3d_physics/layer_5="pickups"
 
+[physics]
+
+3d/physics_engine="Jolt Physics"
+
 [rendering]
 
 renderer/rendering_method="gl_compatibility"

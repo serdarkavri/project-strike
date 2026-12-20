@@ -26,8 +26,12 @@ Changes: scaled and turned, polygons and textures reduced, parts removed or reco
 | Crates and barrels | Crates And Barrels | Mateusz Woliński | https://sketchfab.com/3d-models/crates-and-barrels-5ae3c72285474862a89d69c2f2ad2246 |
 | Road barriers | Concrete Barrier | Erroratten | https://sketchfab.com/3d-models/concrete-barrier-afaab6285c484c36aab250e06727d471 |
 
+## Other licenses
+- Soldier body animation: Mixamo (Adobe), Pro Rifle Pack, used under the Mixamo terms for free assets. The soldier clips in `assets/characters/soldier_anims.res` come from it through `tools/build_anims.gd`.
+
 ## CC0
-- Body animation: Quaternius, Universal Animation Library, retargeted to the Mixamo-compatible soldier rig
 - Tactical props (fuel cans & ammo boxes): Quaternius LowPoly FPS / itch.io & Poly Pizza (CC0 1.0)
 - Sounds (OpenGameArt.org, cut and levelled): The Free Firearm Sound Library; 100 CC0 SFX; 100 CC0 metal and wood SFX; Different steps on wood, stone, leaves, gravel and mud; Gun reload sounds; Gun reload lock or click sound
 - Textures (Poly Haven, 1K): asphalt asphalt_02, brick red_brick_03, floor concrete_floor_worn_001, concrete concrete_wall_008, plaster plastered_wall_04, metal metal_plate, roof corrugated_iron_02
+- Blood splat atlas `assets/textures/blood_splats.png`: Gilla Blood Splatter VFX (`gilla-blood-splatter-vfx.zip`, supplied by the project owner). The zip names no license, so the owner must confirm the terms before a public release.
+- Casing drop sound `assets/sounds/casing.ogg`: cut from "Mermi Kovani Dusme Sesi" from sesefektleri.com, supplied by the project owner. The site's license has to be confirmed before a public release.

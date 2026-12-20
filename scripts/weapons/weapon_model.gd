@@ -25,12 +25,30 @@ var _bolt: Node3D
 var _flash: Node3D
 var _light: OmniLight3D
 var _flash_left := 0.0
+var _smoke: Array[CPUParticles3D] = []
+var _next_smoke := 0
+var _heat := 0.0
+var _glow := 0.0
+var _glow_view: MeshInstance3D
+var _glow_material: StandardMaterial3D
+var _wisp_wait := 0.0
 var _laser_beam: MeshInstance3D
 var _laser_dot: MeshInstance3D
 var _laser_color := Color(0, 0, 0, 0)
 var _fp_materials: Array[BaseMaterial3D] = []
 
 static var _flash_material: StandardMaterial3D
+
+## Shots in quick succession before the barrel starts to smoke; heat drains per second.
+const SMOKE_HEAT := 4.0
+const HEAT_MAX := 12.0
+const HEAT_COOL := 5.0
+const SMOKE_PUFFS := 8
+## Barrel glow builds up with every shot and cools slowly; wisps rise while it is hot.
+const GLOW_MAX := 10.0
+const GLOW_COOL := 1.6
+const GLOW_FROM := 3.0
+const WISP_EVERY := 0.35
 
 
 static func build(weapon: WeaponData, attach_ids: Dictionary = {}) -> WeaponModel:
@@ -53,12 +71,12 @@ func _setup(weapon: WeaponData, attach_ids: Dictionary = {}) -> void:
 	magazine_point = _point(weapon.magazine_point)
 	muzzle_point = _point(weapon.muzzle)
 	ejector_point = _point(weapon.ejector) + Vector3(0.025, 0, 0) * weapon.model_scale
-	sight_point = _point(Vector2(0, weapon.sight_height)) + Vector3(weapon.sight_side * weapon.model_scale, 0, 0)
+	sight_point = _point(Vector2(weapon.sight_back, weapon.sight_height)) + Vector3(weapon.sight_side * weapon.model_scale, 0, 0)
 	_create_sockets()
 	if not attachments.is_empty():
 		_apply_attachments()
 	var optic_id: StringName = attachments.get("optic", &"iron") as StringName
-	if optic_id == &"iron" and not weapon.has_scope:
+	if optic_id == &"iron" and not weapon.has_scope and not weapon.builtin_front_sight:
 		_build_iron_pip()
 	_build_flash()
 
@@ -314,6 +332,10 @@ func set_bolt(amount: float) -> void:
 
 
 func fire_flash(with_light: bool) -> void:
+	_heat = minf(_heat + 1.0, HEAT_MAX)
+	_glow = minf(_glow + 0.9, GLOW_MAX)
+	if _heat >= SMOKE_HEAT:
+		_puff()
 	if is_suppressed:
 		_flash.scale = Vector3.ONE * 0.25
 		_flash.visible = true
@@ -329,6 +351,13 @@ func fire_flash(with_light: bool) -> void:
 
 
 func _process(delta: float) -> void:
+	if _heat > 0.0:
+		_heat = maxf(_heat - delta * HEAT_COOL, 0.0)
+	if _glow > 0.0:
+		_glow = maxf(_glow - delta * GLOW_COOL, 0.0)
+		_update_glow(delta)
+	elif _glow_view != null and _glow_view.visible:
+		_glow_view.visible = false
 	if _flash_left > 0.0:
 		_flash_left -= delta
 		if _flash_left <= 0.0:
@@ -367,6 +396,8 @@ func _update_laser() -> void:
 func make_first_person(fov := 75.0) -> void:
 	is_first_person = true
 	_fp_materials = prepare_first_person(self, fov)
+	_build_smoke()
+	_build_glow()
 
 
 func set_fov_override(fov: float) -> void:
@@ -439,3 +470,96 @@ func _build_flash() -> void:
 	add_child(_light)
 	_flash.visible = false
 	_light.visible = false
+
+
+## Faint smoke off the muzzle during sustained fire, one small burst per shot.
+## A steady emitter draws its unborn particles as a black ball on the muzzle.
+## Hot barrel: a faint red-orange sleeve over the front of the barrel and thin smoke rising off it.
+func _update_glow(delta: float) -> void:
+	if _glow_view == null or Settings.particles_quality == 0:
+		return
+	var heat := clampf((_glow - GLOW_FROM) / (GLOW_MAX - GLOW_FROM), 0.0, 1.0)
+	_glow_view.visible = heat > 0.0
+	if heat <= 0.0:
+		return
+	_glow_material.albedo_color = Color(1.0, 0.32 + 0.2 * heat, 0.08, 0.1 + 0.4 * heat)
+	_wisp_wait -= delta
+	if _wisp_wait <= 0.0 and is_visible_in_tree():
+		_wisp_wait = WISP_EVERY
+		_puff()
+
+
+func _build_glow() -> void:
+	_glow_material = StandardMaterial3D.new()
+	_glow_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_glow_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_glow_material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	var tube := CylinderMesh.new()
+	tube.top_radius = 0.019
+	tube.bottom_radius = 0.019
+	tube.height = 0.17
+	tube.radial_segments = 10
+	tube.rings = 1
+	tube.material = _glow_material
+	_glow_view = MeshInstance3D.new()
+	_glow_view.name = "BarrelGlow"
+	_glow_view.mesh = tube
+	_glow_view.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_glow_view.rotation.x = PI * 0.5
+	_glow_view.position = muzzle_point + Vector3(0, 0, 0.12)
+	_glow_view.visible = false
+	add_child(_glow_view)
+
+
+func _build_smoke() -> void:
+	var grow := Curve.new()
+	grow.max_value = 2.0
+	grow.add_point(Vector2(0.0, 0.4))
+	grow.add_point(Vector2(1.0, 2.0))
+	var fade := Gradient.new()
+	fade.set_color(0, Color(0.8, 0.8, 0.82, 0.16))
+	fade.set_color(1, Color(0.8, 0.8, 0.82, 0.0))
+	var material := StandardMaterial3D.new()
+	material.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	material.vertex_color_use_as_albedo = true
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_texture = Effects.soft_texture()
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE * 0.1
+	quad.material = material
+	for i in SMOKE_PUFFS:
+		var puff := CPUParticles3D.new()
+		puff.name = "MuzzleSmoke%d" % i
+		puff.emitting = false
+		puff.one_shot = true
+		puff.explosiveness = 1.0
+		puff.amount = 3
+		puff.lifetime = 0.8
+		puff.local_coords = false
+		puff.direction = Vector3(0, 0.3, -1.0)
+		puff.spread = 16.0
+		puff.initial_velocity_min = 0.2
+		puff.initial_velocity_max = 0.6
+		puff.gravity = Vector3(0, 0.35, 0)
+		puff.angle_max = 360.0
+		puff.scale_amount_min = 0.6
+		puff.scale_amount_max = 1.0
+		puff.scale_amount_curve = grow
+		puff.color_ramp = fade
+		puff.mesh = quad
+		puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		puff.position = muzzle_point + Vector3(0, 0, -0.02)
+		puff.visible = false
+		add_child(puff)
+		_smoke.append(puff)
+
+
+func _puff() -> void:
+	if _smoke.is_empty() or Settings.particles_quality == 0:
+		return
+	var puff := _smoke[_next_smoke]
+	_next_smoke = (_next_smoke + 1) % _smoke.size()
+	puff.visible = true
+	puff.restart()
+	puff.emitting = true

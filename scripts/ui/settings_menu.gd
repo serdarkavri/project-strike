@@ -186,7 +186,7 @@ func _build_graphics_tab() -> void:
 	_add_toggle(_content_box, "V-Sync", Settings.vsync, &"vsync")
 	_add_option(_content_box, "Particle Quality", Settings.PARTICLE_QUALITY_NAMES, Settings.particles_quality, &"particles_quality")
 	_add_toggle(_content_box, "Bullet Holes & Blood Decals", Settings.decals_enabled, &"decals_enabled")
-	_add_toggle(_content_box, "CS2 Physical Ragdolls", Settings.ragdoll_enabled, &"ragdoll_enabled")
+	_add_toggle(_content_box, "Physical Ragdolls (explosion kills)", Settings.ragdoll_enabled, &"ragdoll_enabled")
 	_add_toggle(_content_box, "Atmospheric Fog", Settings.fog_enabled, &"fog_enabled")
 
 

@@ -39,6 +39,10 @@ enum Reload { MAGAZINE, SHELLS, CYLINDER }
 ## Centre of the sight picture; sight_side moves it left or right.
 @export var sight_height := 0.14
 @export var sight_side := 0.0
+## Metres from the rear end of the gun to the rear sight. 0 keeps the old placement.
+@export var sight_back := 0.0
+## The model already has a front post, so no extra marker is added.
+@export var builtin_front_sight := false
 @export var muzzle := Vector2(0.86, 0.065)
 ## Degrees the firing hand is rolled forward on stocks without a pistol grip.
 @export var grip_tilt := 0.0

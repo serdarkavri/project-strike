@@ -7,12 +7,17 @@ const ARMS := preload("res://assets/characters/arms.glb")
 const KNIFE := preload("res://assets/weapons/knife.glb")
 const GRENADE := preload("res://assets/weapons/grenade.glb")
 const HIP := Vector3(0.085, -0.19, -0.19)
-const HIP_PISTOL := Vector3(0.08, -0.165, -0.36)
+const HIP_PISTOL := Vector3(0.08, -0.155, -0.29)
 const SWAP_TIME := 0.38
 const MELEE_TIME := 0.45
 const THROW_TIME := 0.5
 const PUMP_TIME := 0.42
 const SHELL_CYCLES := 4
+## Sleeve tubes: bone, next bone, span along the bone, radii as shares of its length.
+const SLEEVES := [
+	["ForeArm", "Hand", -0.12, 0.72, 0.275, 0.215],
+	["Arm", "ForeArm", 0.25, 1.08, 0.27, 0.265],
+]
 
 var gun: WeaponModel
 var aim_blend := 0.0
@@ -57,8 +62,12 @@ func _ready() -> void:
 	_ik.setup(_skeleton)
 	_ik.elbows_from_pose = true
 	_current_fov = Settings.viewmodel_fov
+	_build_sleeves()
 	_arms_materials = WeaponModel.prepare_first_person(_arms, _current_fov)
 	for mat in _arms_materials:
+		if mat.resource_name == "Sleeve":
+			mat.metallic = 0.0
+			continue
 		mat.albedo_color = Color(0.8, 0.75, 0.72)
 		mat.metallic = 0.45
 		mat.roughness = 0.78
@@ -66,6 +75,57 @@ func _ready() -> void:
 			mat.normal_scale = 1.45
 	_knife = _prop(KNIFE, Vector3(0, 0, 0.065))
 	_grenade = _prop(GRENADE, Vector3(0, 0, 0.033))
+
+
+## Combat shirt sleeves from past the elbow to just above the glove. They also hide
+## the open end of the arm mesh.
+func _build_sleeves() -> void:
+	var cloth := StandardMaterial3D.new()
+	cloth.resource_name = "Sleeve"
+	cloth.albedo_color = Color(0.17, 0.19, 0.16)
+	cloth.roughness = 0.95
+	for side: String in ["Left", "Right"]:
+		for part: Array in SLEEVES:
+			var bone: String = side + (part[0] as String)
+			var from := _skeleton.get_bone_global_rest(_skeleton.find_bone(bone))
+			var to := _skeleton.get_bone_global_rest(_skeleton.find_bone(side + (part[1] as String)))
+			var along := from.affine_inverse() * to.origin
+			var view := MeshInstance3D.new()
+			view.name = "Sleeve"
+			view.mesh = _sleeve_mesh(along.length(), part[2], part[3], part[4], part[5])
+			view.mesh.surface_set_material(0, cloth)
+			view.transform = Transform3D(Basis(Quaternion(Vector3.UP, along.normalized())), Vector3.ZERO)
+			var holder := BoneAttachment3D.new()
+			holder.name = bone + "Sleeve"
+			holder.bone_name = bone
+			_skeleton.add_child(holder)
+			holder.add_child(view)
+
+
+## A tapered tube along +Y with a few soft folds and a closed-in cuff.
+func _sleeve_mesh(length: float, start: float, end: float, wide: float, narrow: float) -> ArrayMesh:
+	const RINGS := 22
+	const SIDES := 18
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for ring in RINGS + 1:
+		var t := float(ring) / RINGS
+		for step in SIDES + 1:
+			var angle := TAU * step / SIDES
+			var fold := sin(t * 31.0 + sin(angle * 2.0) * 1.4) * 0.03 * (1.0 - t * 0.6)
+			var radius := lerpf(wide, narrow, t) * (1.0 + fold) * length
+			if ring == RINGS:
+				radius *= 0.85
+			tool.set_uv(Vector2(float(step) / SIDES, t))
+			tool.add_vertex(Vector3(cos(angle) * radius, lerpf(start, end, t) * length, sin(angle) * radius))
+	for ring in RINGS:
+		for step in SIDES:
+			var a := ring * (SIDES + 1) + step
+			var b := a + SIDES + 1
+			for index: int in [a, a + 1, b, a + 1, b + 1, b]:
+				tool.add_index(index)
+	tool.generate_normals()
+	return tool.commit()
 
 
 func _prop(scene: PackedScene, offset: Vector3) -> Node3D:
@@ -182,6 +242,9 @@ func update(delta: float, look: Vector2, speed: float, aiming: bool, sprinting: 
 		offhand = sin(PI * (1.0 - _throw_left / THROW_TIME))
 	at += Vector3(0.05, -0.1, 0.03) * offhand
 	turn += Vector3(-0.35, -0.15, -0.3) * offhand
+	if _melee_left > 0.0:
+		# The gun drops out of the way so the knife hand is the only thing on screen.
+		at += Vector3(-0.04, -0.16, 0.0) * offhand
 
 	var gun_at := Transform3D(Basis.from_euler(turn), at)
 	var left := ArmIK.support_pose(gun)
@@ -223,7 +286,11 @@ func update(delta: float, look: Vector2, speed: float, aiming: bool, sprinting: 
 		_skeleton.set_bone_pose_rotation(index, rest.basis.get_rotation_quaternion())
 		_skeleton.set_bone_pose_scale(index, Vector3.ONE)
 	_ik.set_fingers(fingers)
-	_ik.right_hand = global_transform * gun_at * ArmIK.grip_pose(gun)
+	var right_pose := gun_at * ArmIK.grip_pose(gun)
+	_knife.visible = false
+	if _melee_left > 0.0:
+		right_pose = _knife_hand(right_pose)
+	_ik.right_hand = global_transform * right_pose
 	_ik.left_hand = global_transform * _offhand_pose(gun_at * left)
 	_ik.apply()
 
@@ -319,23 +386,13 @@ func _pulse(value: float, centre: float, width: float) -> float:
 	return maxf(1.0 - absf(value - centre) / width, 0.0)
 
 
-## Replaces the support hand while knifing or throwing. Camera space.
+## Replaces the support hand while throwing a grenade. Camera space.
 func _offhand_pose(normal: Transform3D) -> Transform3D:
-	_knife.visible = _melee_left > 0.0
 	_grenade.visible = _throw_left > THROW_TIME * 0.55
-	if _melee_left <= 0.0 and _throw_left <= 0.0:
+	if _throw_left <= 0.0:
 		return normal
 	# The mirrored pistol hold is a closed fist with its "barrel" along -Z.
 	_ik.set_fingers(ArmIK.HANDS.left_on_grip_fingers)
-	if _melee_left > 0.0:
-		var progress := 1.0 - _melee_left / MELEE_TIME
-		var slash := smoothstep(0.12, 0.5, progress)
-		var held := Transform3D(Basis.from_euler(Vector3(0.5, 0.35 - slash * 1.15, 0.9)),
-			Vector3(-0.28, -0.07, -0.36).lerp(Vector3(0.1, -0.15, -0.5), slash))
-		var blend := smoothstep(0.0, 0.12, progress) * (1.0 - smoothstep(0.65, 1.0, progress))
-		_knife.transform = held * Transform3D(Basis(Vector3.RIGHT, 1.35), Vector3(0, 0.0, 0.0))
-		_knife.visible = blend > 0.5
-		return normal.interpolate_with(held * ArmIK.HANDS.left_on_grip, blend)
 	var progress := 1.0 - _throw_left / THROW_TIME
 	var lob := smoothstep(0.1, 0.5, progress)
 	var held := Transform3D(Basis.from_euler(Vector3(1.1 - lob * 1.3, 0.1, 0.4)),
@@ -344,3 +401,18 @@ func _offhand_pose(normal: Transform3D) -> Transform3D:
 	_grenade.transform = held.translated_local(Vector3(0, 0.02, -0.02))
 	_grenade.visible = _grenade.visible and blend > 0.5
 	return normal.interpolate_with(held * ArmIK.HANDS.left_on_grip, blend)
+
+
+## Right hand holds the knife like a pistol grip, blade forward, and slashes
+## from the right side across the screen. Same space as the gun transform.
+func _knife_hand(normal: Transform3D) -> Transform3D:
+	var progress := 1.0 - _melee_left / MELEE_TIME
+	var slash := smoothstep(0.2, 0.55, progress)
+	var blend := smoothstep(0.0, 0.15, progress) * (1.0 - smoothstep(0.75, 1.0, progress))
+	var held := Transform3D(Basis.from_euler(Vector3(0.5 - slash * 0.75, 0.15 + slash * 0.65, -0.3)),
+		Vector3(0.17, -0.17, -0.3).lerp(Vector3(-0.05, -0.2, -0.5), slash))
+	var grip: Transform3D = ArmIK.HANDS.right_hand
+	var pose := normal.interpolate_with(held * grip, blend)
+	_knife.transform = pose * grip.affine_inverse()
+	_knife.visible = blend > 0.35
+	return pose

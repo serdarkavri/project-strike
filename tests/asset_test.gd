@@ -58,9 +58,57 @@ func _test_soldier() -> void:
 			worst = maxf(worst, rig._ik.error())
 		_check(worst < 0.03, "%s: both hands on the gun (off by %.1f cm)" % [data.id, worst * 100.0])
 	_check(rig._ragdoll != null and rig._physical_bones.size() >= 10, "CS2 physical bone ragdoll built (%d bones)" % rig._physical_bones.size())
-	rig.die(Vector3(0, 1, 5), Vector3(0, 0, -8), &"head", Vector3.ZERO)
-	_check(rig.gun == null and rig._animation.current_animation == "Death01", "death drops the gun and activates death state")
-	_check(rig._ragdoll.active, "ragdoll simulation starts on death")
+	# Mixamo rifle pack clips: eight directions for every gait, plus the authored falls.
+	var clips := SoldierRig.ANIMATIONS
+	var missing: Array[String] = []
+	for gait: String in ["Walk_", "Run_", "Sprint_", "Crouch_"]:
+		for key: String in SoldierRig.DIRECTIONS:
+			if not clips.has_animation(gait + key):
+				missing.append(gait + key)
+	for name: String in ["Idle", "Crouch_Idle", "Jump", "Death_Front", "Death_FrontHead", "Death_Back", "Death_BackHead", "Death_Right", "Death_Crouch"]:
+		if not clips.has_animation(name):
+			missing.append(name)
+	_check(missing.is_empty(), "rifle pack clips present (missing: %s)" % ", ".join(missing))
+	var speeds: Dictionary = clips.get_meta("speeds", {})
+	_check(float(speeds.get("Run_F", 0.0)) > 3.0 and float(speeds.get("Walk_F", 0.0)) > 1.0, "clips know their travel speed (run %.1f m/s)" % float(speeds.get("Run_F", 0.0)))
+	for case: Array in [[Vector3(0, 1, 5), &"chest"], [Vector3(0, 1, -5), &"head"], [Vector3(5, 1, 0), &"leg"]]:
+		# Every bullet death is a physical ragdoll, whichever way the shot came from.
+		rig.reset()
+		rig.set_weapon(Game.WEAPONS[0])
+		rig.die(case[0], Vector3(0, 0, -8), case[1], Vector3.ZERO, false, &"")
+		_check(rig.gun == null and rig._dead and rig._ragdoll.active,
+			"bullet death from %s (%s) starts the ragdoll" % [case[0], case[1]])
+	# Hitboxes follow the body parts.
+	rig.reset()
+	rig.global_transform = Transform3D(Basis.IDENTITY, Vector3(0, 0, 0))
+	rig._animation.play("Idle", 0.0)
+	rig._animation.advance(0.01)
+	rig._skeleton.force_update_all_bone_transforms()
+	var head_at := rig._head_position()
+	var head_hit := rig.hitbox_ray(head_at + Vector3(0, 0.08, 4), Vector3(0, 0, -1), 8.0)
+	_check(not head_hit.is_empty() and head_hit.zone == &"head", "ray at the head hits the head box (%s)" % str(head_hit.get("zone", "miss")))
+	var chest_hit := rig.hitbox_ray(Vector3(0, head_at.y - 0.4, 4), Vector3(0, 0, -1), 8.0)
+	_check(not chest_hit.is_empty() and chest_hit.zone in [&"chest", &"stomach"], "ray at the torso hits the torso (%s)" % str(chest_hit.get("zone", "miss")))
+	var leg_hit := rig.hitbox_ray(Vector3(0, 0.45, 4), Vector3(0, 0, -1), 8.0)
+	_check(not leg_hit.is_empty() and leg_hit.zone == &"leg", "ray at the thigh hits a leg (%s)" % str(leg_hit.get("zone", "miss")))
+	_check(rig.hitbox_ray(Vector3(1.2, 1.0, 4), Vector3(0, 0, -1), 8.0).is_empty(), "a ray beside the body misses every box")
+	# The helmet comes off the head.
+	_check(rig._helmet != null and rig._helmet.visible, "soldier has a separate helmet piece")
+	rig.pop_helmet(Vector3(0, 0, -5))
+	_check(not rig._helmet.visible and not SoldierRig._helmets.is_empty(), "helmet leaves the head as a loose body")
+	rig.reset()
+	rig.set_weapon(Game.WEAPONS[0])
+	rig.update_motion(Vector3(0, 0, -4), 0.0, false, true, 1.0 / 60.0)
+	_check(rig._animation.current_animation == "Run_F", "moving forward plays Run_F (got %s)" % rig._animation.current_animation)
+	rig.update_motion(Vector3(-4, 0, 0), 0.0, false, true, 1.0 / 60.0)
+	_check(rig._animation.current_animation == "Run_L", "moving left plays Run_L (got %s)" % rig._animation.current_animation)
+	rig.update_motion(Vector3(0, 0, 3.5), 0.0, true, true, 1.0 / 60.0)
+	_check(rig._animation.current_animation == "Crouch_B", "crouching backwards plays Crouch_B (got %s)" % rig._animation.current_animation)
+	rig.reset()
+	rig.set_weapon(Game.WEAPONS[0])
+	rig.die(Vector3(0, 1, 5), Vector3(0, 6, -8), &"chest", Vector3.ZERO, true)
+	_check(rig.gun == null and rig._dead, "death drops the gun and activates death state")
+	_check(rig._ragdoll.active, "blast death starts the ragdoll simulation")
 	for i in 90:
 		await get_tree().physics_frame
 	var hips := (rig._physical_bones["Hips"] as PhysicalBone3D).global_position
@@ -79,6 +127,51 @@ func _test_soldier() -> void:
 		max_skel_spread = maxf(max_skel_spread, world_p.distance_to(hips))
 	_check(max_scale_err < 0.05 and max_skel_spread < 2.2,
 		"ragdoll skeleton skinning unstretched (scale_err=%.4f, skel_spread=%.2fm)" % [max_scale_err, max_skel_spread])
+	# The drawn soldier has to lie where the bodies lie, with every joint closed.
+	# Modifier results only exist while skeleton_updated is emitted.
+	var drawn_off: Array[float] = []
+	var measure := func() -> void:
+		var worst := 0.0
+		for bone: String in rig._physical_bones:
+			var body := rig._physical_bones[bone] as PhysicalBone3D
+			var drawn := rig._skeleton.global_transform * rig._skeleton.get_bone_global_pose(rig._skeleton.find_bone(bone)).origin
+			worst = maxf(worst, drawn.distance_to((body.global_transform * body.body_offset.affine_inverse()).origin))
+		drawn_off.append(worst)
+	rig._skeleton.skeleton_updated.connect(measure)
+	await _frames(3)
+	rig._skeleton.skeleton_updated.disconnect(measure)
+	var max_drawn_off: float = drawn_off.max() if not drawn_off.is_empty() else INF
+	var max_gap := 0.0
+	for spec: Dictionary in rig._joint_specs:
+		var socket := (rig._physical_bones[spec.parent] as PhysicalBone3D).global_transform * (spec.frame_a as Transform3D)
+		var ball := (rig._physical_bones[spec.child] as PhysicalBone3D).global_transform * (spec.frame_b as Transform3D)
+		max_gap = maxf(max_gap, socket.origin.distance_to(ball.origin))
+	# Limbs may not pass through each other once the body has come to rest.
+	var worst_overlap := 0.0
+	var worst_pair := ""
+	var joined := {}
+	for spec: Dictionary in rig._joint_specs:
+		joined[rig._pair_key(spec.parent, spec.child)] = true
+	var names: Array = rig._physical_bones.keys()
+	for i in names.size():
+		for j in range(i + 1, names.size()):
+			var a: String = names[i]
+			var b: String = names[j]
+			if rig._excepted.has(rig._pair_key(a, b)):
+				continue
+			# A bent joint folds its two neighbours into each other; only other pairs count.
+			if joined.has(rig._pair_key(a, b)):
+				continue
+			var ea := rig._capsule_ends(a, (rig._physical_bones[a] as PhysicalBone3D).global_transform)
+			var eb := rig._capsule_ends(b, (rig._physical_bones[b] as PhysicalBone3D).global_transform)
+			var overlap := rig._capsule_radius(a) + rig._capsule_radius(b) - SoldierRig._segment_distance(ea[0], ea[1], eb[0], eb[1])
+			if overlap > worst_overlap:
+				worst_overlap = overlap
+				worst_pair = "%s/%s" % [a, b]
+	_check(worst_overlap < 0.03, "ragdoll limbs do not intersect (worst %.3f m %s)" % [worst_overlap, worst_pair])
+	_check(max_drawn_off < 0.05 and max_gap < 0.06,
+		"ragdoll drawn on its bodies with closed joints (off=%.3fm, gap=%.3fm)" % [max_drawn_off, max_gap])
+	_check(hips.y < rig.global_position.y + 0.35, "body lies on the floor after 1.5 s (hips %.2fm)" % (hips.y - rig.global_position.y))
 	rig.reset()
 	_check(not rig._ragdoll.active, "ragdoll stops cleanly on respawn reset")
 	parent.queue_free()

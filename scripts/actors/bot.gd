@@ -9,7 +9,7 @@ const SKILL: Array[Vector3] = [
 	Vector3(0.35, 0.8, 9.0),  # Hard
 	Vector3(0.22, 0.45, 12.0) # Pro
 ]
-const RUN_SPEED := 5.2
+const RUN_SPEED := 4.3
 const SIGHT_RANGE := 60.0
 const FOV_DOT := 0.25  # about 150 degrees in total
 
@@ -233,7 +233,7 @@ func _move(delta: float) -> void:
 func _die(killer: Combatant, headshot: bool, weapon_name: String) -> void:
 	var carry := velocity
 	super(killer, headshot, weapon_name)
-	rig.die(_hurt_from, _last_hit_impulse, _last_hit_zone, carry)
+	rig.die(_hurt_from, _last_hit_impulse, _last_hit_zone, carry, _last_hit_blast, _last_hit_bone)
 
 
 func _on_hurt(amount: float, from: Vector3) -> void:

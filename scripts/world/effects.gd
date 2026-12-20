@@ -12,6 +12,9 @@ const CASINGS := 32
 const TRACERS := 48
 const EXPLOSIONS := 4
 const TRACER_SPEED := 260.0
+## Blood splat atlas (4 x 4 cells), Gilla Blood Splatter VFX.
+const SPLATS := preload("res://assets/textures/blood_splats.png")
+const SPLAT_CELLS := 4
 
 static var _flash: ImageTexture
 static var _soft: ImageTexture
@@ -25,6 +28,8 @@ var _next_hole := 0
 var _blood_decals: Array[MeshInstance3D] = []
 var _next_blood := 0
 var _blood_drops: Array[MeshInstance3D] = []
+var _splat_meshes: Array[Mesh] = []
+var _casing_sound_wait := 0.0
 var _next_drop := 0
 
 var _casings: Array[MeshInstance3D] = []
@@ -69,22 +74,21 @@ func _ready() -> void:
 	for i in MAX_HOLES:
 		_holes.append(_hidden_mesh(hole_quad))
 
-	var blood_quad := QuadMesh.new()
-	blood_quad.size = Vector2(0.65, 0.65)
 	var blood_mat := StandardMaterial3D.new()
-	blood_mat.albedo_texture = _blood_decal_texture()
-	blood_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	blood_mat.roughness = 0.25
+	blood_mat.albedo_texture = SPLATS
+	blood_mat.albedo_color = Color(0.82, 0.55, 0.55)
+	blood_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+	blood_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	blood_mat.roughness = 0.2
 	blood_mat.metallic = 0.05
-	blood_quad.material = blood_mat
+	for cell in SPLAT_CELLS * SPLAT_CELLS:
+		_splat_meshes.append(_splat_mesh(cell, blood_mat))
+	var blood_quad := _splat_meshes[0]
 	for i in MAX_BLOOD_DECALS:
 		_blood_decals.append(_hidden_mesh(blood_quad))
 
-	var drop_quad := QuadMesh.new()
-	drop_quad.size = Vector2(0.24, 0.24)
-	drop_quad.material = blood_mat
 	for i in MAX_BLOOD_DROPS:
-		_blood_drops.append(_hidden_mesh(drop_quad))
+		_blood_drops.append(_hidden_mesh(blood_quad))
 
 	var shell := CylinderMesh.new()
 	shell.top_radius = 0.0027
@@ -133,6 +137,7 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	_casing_sound_wait = maxf(_casing_sound_wait - delta, 0.0)
 	for i in CASINGS:
 		if _casing_age[i] > 2.5:
 			_casings[i].visible = false
@@ -144,6 +149,9 @@ func _process(delta: float) -> void:
 		casing.rotate_object_local(Vector3.RIGHT, _casing_speed[i].length() * 6.0 * delta)
 		if casing.position.y < _casing_floor[i] and _casing_speed[i].y < 0.0:
 			casing.position.y = _casing_floor[i]
+			if _casing_speed[i].y < -1.4 and _casing_sound_wait <= 0.0 and casing.global_position.distance_to(get_viewport().get_camera_3d().global_position if get_viewport().get_camera_3d() != null else casing.global_position) < 14.0:
+				Sfx.play_at(&"casing", casing.global_position, randf_range(0.9, 1.15), -13.0)
+				_casing_sound_wait = 0.07
 			_casing_speed[i] = Vector3(_casing_speed[i].x * 0.4, _casing_speed[i].y * -0.35, _casing_speed[i].z * 0.4)
 
 	for i in TRACERS:
@@ -208,25 +216,40 @@ func blood_drop_floor(at: Vector3, normal: Vector3) -> void:
 		return
 	var drop := _blood_drops[_next_drop]
 	_next_drop = (_next_drop + 1) % MAX_BLOOD_DROPS
+	drop.mesh = _splat_meshes.pick_random()
 	drop.visible = true
 	drop.global_position = at + normal * 0.011
 	_face(drop, normal)
 	drop.rotate_object_local(Vector3.BACK, randf() * TAU)
-	drop.scale = Vector3.ONE * randf_range(0.65, 1.25)
+	drop.scale = Vector3.ONE * randf_range(0.16, 0.3)
 
 
-func blood_pool(at: Vector3, normal: Vector3) -> void:
+func blood_pool(at: Vector3, normal: Vector3, scale_min := 0.9, scale_max := 1.3) -> void:
 	if not Settings.decals_enabled:
 		return
 	var decal := _blood_decals[_next_blood]
 	_next_blood = (_next_blood + 1) % MAX_BLOOD_DECALS
+	decal.mesh = _splat_meshes.pick_random()
 	decal.visible = true
 	decal.global_position = at + normal * 0.013
 	_face(decal, normal)
 	decal.rotate_object_local(Vector3.BACK, randf() * TAU)
-	decal.scale = Vector3.ONE * randf_range(1.45, 1.95)
+	decal.scale = Vector3.ONE * randf_range(scale_min, scale_max)
 
 
+## One pulse of blood from a wound on a dead body, with a splat where it lands.
+func blood_spurt(at: Vector3, direction: Vector3) -> void:
+	_emit(&"blood", at, direction)
+	_emit(&"blood_gush", at, direction)
+	if not Settings.decals_enabled:
+		return
+	var query := PhysicsRayQueryParameters3D.create(at, at + direction.normalized() * 2.6, 1)
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit and randf() < 0.55:
+		blood_splatter(hit.position as Vector3, hit.normal as Vector3)
+
+
+## The hit helmet's sparks and, for a dead head, a burst of blood.
 func headshot_spark(at: Vector3, direction: Vector3) -> void:
 	_emit(&"headshot_sparks", at, direction)
 
@@ -236,11 +259,12 @@ func blood_splatter(at: Vector3, normal: Vector3) -> void:
 		return
 	var decal := _blood_decals[_next_blood]
 	_next_blood = (_next_blood + 1) % MAX_BLOOD_DECALS
+	decal.mesh = _splat_meshes.pick_random()
 	decal.visible = true
 	decal.global_position = at + normal * 0.012
 	_face(decal, normal)
 	decal.rotate_object_local(Vector3.BACK, randf() * TAU)
-	decal.scale = Vector3.ONE * randf_range(0.75, 1.45)
+	decal.scale = Vector3.ONE * randf_range(0.4, 0.85)
 
 
 func tracer(from: Vector3, to: Vector3) -> void:
@@ -423,6 +447,23 @@ static func _hole_texture() -> ImageTexture:
 				image.set_pixel(px, py, Color(shade, shade * 0.96, shade * 0.9, maxf(core, ring)))
 		_hole = ImageTexture.create_from_image(image)
 	return _hole
+
+
+## A quad showing one cell of the blood atlas.
+static func _splat_mesh(cell: int, material: Material) -> ArrayMesh:
+	var step := 1.0 / SPLAT_CELLS
+	var u := float(cell % SPLAT_CELLS) * step
+	var v := float(cell / SPLAT_CELLS) * step
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(-0.5, -0.5, 0), Vector3(0.5, -0.5, 0), Vector3(0.5, 0.5, 0), Vector3(-0.5, 0.5, 0)])
+	arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.BACK, Vector3.BACK, Vector3.BACK, Vector3.BACK])
+	arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array([Vector2(u, v + step), Vector2(u + step, v + step), Vector2(u + step, v), Vector2(u, v)])
+	arrays[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 0, 2, 3])
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.surface_set_material(0, material)
+	return mesh
 
 
 static func _blood_decal_texture() -> ImageTexture:

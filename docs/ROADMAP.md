@@ -17,6 +17,10 @@ Her oturumda yalnızca **tek** madde seçilir; tamamlanan ve testten (`asset_tes
 - [ ] `export_presets.cfg` içinde yan yana kurulum gerekiyorsa `package/unique_name` değerinin `org.strike.prototype.old` olarak ayrıştırılması
 
 ## Faz 2 — CS:GO + CoD Hibrit Combat İnce Ayarı
+- [x] Mixamo Pro Rifle Pack kliplerinin soldier rig'ine aktarımı (`tools/build_anims.gd`), 8 yönlü hareket, yön/bölgeye göre ölüm klipleri
+- [x] Siyah ve yeşil takım üniforması, oyuncu ve bot ölürken silahın elden düşmesi, ragdoll uzuv çarpışması
+- [x] Ragdoll yeniden yazımı (Jolt, 15 gövde, kapalı eklemler) ve `asset_test` içinde çizim/eklem/zemin kontrolleri
+- [x] Scorpion ve Marshal model düzeltmesi, silah bazlı gez/arpacık hizası, kumaş kollar, bıçak tutuşu, namlu dumanı, düz ölüm kamerası (cihaz denemesi bekliyor)
 - [ ] Hareket-isabet dengesi: CS:GO counter-strafe / hız bazlı yayılma cezası ile CoD kayma (`SLIDE_SPEED=10.5`) ve ADS geçişinin ince ayarı (`scripts/actors/combatant.gd`, `scripts/actors/player.gd`)
 - [ ] Silah bazlı belirgin geri tepme (spray pattern) ve ilk mermi isabet eğrilerinin kalibrasyonu (`scripts/weapons/weapon_data.gd`, `scripts/weapons/weapon_state.gd`)
 - [ ] Vuruş geri bildirimi, kask/zırh ses katmanları ve dokunmatik HUD/ADS ergonomi iyileştirmeleri (`scripts/ui/hud.gd`, `scripts/ui/touch_controls.gd`, `scripts/core/sfx.gd`)
@@ -26,3 +30,4 @@ Her oturumda yalnızca **tek** madde seçilir; tamamlanan ve testten (`asset_tes
 - [ ] Bot siper/strafe kararları, yakın ses tepkisi ve `.bsp` harita navigasyon kararlılığı (`scripts/actors/bot.gd`, `scripts/world/bsp_loader.gd`)
 - [ ] `assets/characters/soldier.glb` parça lisans doğrulaması ve `assets/licenses/CREDITS.md` / `scripts/ui/credits.gd` güncellemesi
 - [ ] `build/oldstrike-debugv1.apk` yedeğini koruyarak temiz `build/oldstrike-debug.apk` dışa aktarma ve cihaz üzerinde FPS/dokunmatik doğrulaması
+- [x] Hepsi ragdoll ölüm, kemik hitbox'ları, Gilla kan sıçraması, kask kopması, namlu ısınma/duman, kovan sesi ve düşüş, `Rifle Run.fbx` koşusu (2026-12-20)

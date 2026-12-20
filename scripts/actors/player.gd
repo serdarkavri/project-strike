@@ -360,6 +360,22 @@ func _apply_shake(delta: float) -> void:
 		sin(_shake_time * 53.0 + 2.1) * 0.05) * power
 
 
+func _die(killer: Combatant, headshot: bool, weapon_name: String) -> void:
+	_throw_weapon()
+	super(killer, headshot, weapon_name)
+
+
+## The gun leaves the hands in the pose it was held in and tumbles to the floor ahead.
+func _throw_weapon() -> void:
+	var state := weapon()
+	if controller == null or state == null or not is_instance_valid(view_model.gun):
+		return
+	var forward := -camera.global_basis.z
+	var toss := velocity * 0.6 + forward * 1.8 + Vector3.UP * 1.2 + Vector3(randf_range(-0.5, 0.5), 0.0, randf_range(-0.5, 0.5))
+	var tumble := Vector3(randf_range(-4.0, 4.0), randf_range(-3.0, 3.0), randf_range(-4.0, 4.0))
+	controller.spawn_dropped_weapon(state, view_model.gun.global_transform, toss, true, tumble)
+
+
 ## The camera drops to the ground and turns towards whoever fired.
 func _update_death_view(delta: float) -> void:
 	view_model.visible = false
@@ -367,7 +383,7 @@ func _update_death_view(delta: float) -> void:
 	var fall := smoothstep(0.0, 0.55, _death_time)
 	head.position.y = lerpf(head.position.y, 0.35, 1.0 - exp(-7.0 * delta))
 	head.rotation.x = lerp_angle(head.rotation.x, 0.15, 1.0 - exp(-5.0 * delta))
-	head.rotation.z = fall * 0.6
+	head.rotation.z = sin(fall * PI) * 0.12 + fall * 0.05
 	var away := _hurt_from - global_position
 	if Vector2(away.x, away.z).length() > 0.5:
 		rotation.y = lerp_angle(rotation.y, atan2(-away.x, -away.z), 1.0 - exp(-3.0 * delta))

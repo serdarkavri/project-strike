@@ -4,14 +4,51 @@ extends Node3D
 
 const SOLDIER := preload("res://assets/characters/soldier.glb")
 const ANIMATIONS := preload("res://assets/characters/soldier_anims.res")
-const JOG_SPEED := 3.6
-const SPRINT_SPEED := 6.2
-const CROUCH_SPEED := 1.7
-const RAGDOLL_SLEEP_SECONDS := 4.5
+## Clip order for a direction index: forward, then clockwise seen from above.
+const DIRECTIONS: Array[String] = ["F", "FR", "R", "BR", "B", "BL", "L", "FL"]
+## Below this the soldier walks, above it runs; the sprint clip starts at SPRINT_FROM.
+const RUN_FROM := 2.6
+const SPRINT_FROM := 5.6
+const STILL_BELOW := 0.4
+const RAGDOLL_SLEEP_SECONDS := 3.0
+## Safety cap only: a normal fall stays below it.
+const RAGDOLL_MAX_SPEED := 9.0
+const RAGDOLL_MAX_RISE := 1.5
+## Share of the running speed a body keeps when it dies.
+const RAGDOLL_CARRY := 0.45
+## Bodies keep this share of the limb speed the running animation had.
+const MOMENTUM_STEP := 0.05
+const MOMENTUM_SHARE := 0.7
+const MOMENTUM_BONES: Array[String] = ["Hips", "Spine", "Spine1", "Spine2", "Head", "LeftUpLeg", "LeftLeg", "LeftFoot", "RightUpLeg", "RightLeg", "RightFoot"]
+## Wounded bodies pump blood for this long, one pulse every PULSE_EVERY seconds.
+const BLEED_SECONDS := 2.6
+const PULSE_EVERY := 0.11
+const MAX_HELMETS := 6
+## [bone, towards, radius, zone, ragdoll body]. The neck counts as head.
+const HITBOXES: Array = [
+	["Head", "HeadTop_End", 0.115, &"head", &"Head"],
+	["Neck", "Head", 0.06, &"head", &"Head"],
+	["Spine2", "Neck", 0.15, &"chest", &"Spine2"],
+	["Spine1", "Spine2", 0.17, &"chest", &"Spine1"],
+	["Spine", "Spine1", 0.155, &"stomach", &"Spine"],
+	["Hips", "Spine", 0.155, &"stomach", &"Hips"],
+	["LeftArm", "LeftForeArm", 0.055, &"arm", &"LeftArm"],
+	["LeftForeArm", "LeftHand", 0.05, &"arm", &"LeftForeArm"],
+	["RightArm", "RightForeArm", 0.055, &"arm", &"RightArm"],
+	["RightForeArm", "RightHand", 0.05, &"arm", &"RightForeArm"],
+	["LeftUpLeg", "LeftLeg", 0.09, &"leg", &"LeftUpLeg"],
+	["LeftLeg", "LeftFoot", 0.07, &"leg", &"LeftLeg"],
+	["LeftFoot", "LeftToeBase", 0.055, &"leg", &"LeftFoot"],
+	["RightUpLeg", "RightLeg", 0.09, &"leg", &"RightUpLeg"],
+	["RightLeg", "RightFoot", 0.07, &"leg", &"RightLeg"],
+	["RightFoot", "RightToeBase", 0.055, &"leg", &"RightFoot"],
+]
+
+static var _helmets: Array[RigidBody3D] = []
 
 class _RagdollScaleFix extends SkeletonModifier3D:
 	var ragdoll: PhysicalBoneSimulator3D
-	var simulated_bones: Dictionary[int, bool] = {}
+	var simulated_bones: Dictionary[int, PhysicalBone3D] = {}
 	var bone_order: PackedInt32Array = PackedInt32Array()
 
 	func _process_modification_with_delta(_delta: float) -> void:
@@ -20,9 +57,13 @@ class _RagdollScaleFix extends SkeletonModifier3D:
 		var skel := get_skeleton()
 		if skel == null:
 			return
+		# Read every pose from its body. Reading it back from the skeleton after a parent
+		# was rescaled pulls each bone onto its parent and crumples the soldier into a ball.
+		var to_skeleton := skel.global_transform.affine_inverse()
 		for bone_idx in bone_order:
 			if simulated_bones.has(bone_idx):
-				var pose := skel.get_bone_global_pose(bone_idx)
+				var pb := simulated_bones[bone_idx]
+				var pose := to_skeleton * pb.global_transform * pb.body_offset.affine_inverse()
 				pose.basis = pose.basis.orthonormalized()
 				skel.set_bone_global_pose(bone_idx, pose)
 			else:
@@ -45,9 +86,25 @@ var _ragdoll: PhysicalBoneSimulator3D
 var _scale_fix: _RagdollScaleFix
 var _physical_bones: Dictionary[String, PhysicalBone3D] = {}
 var _ragdoll_sleep_left := 0.0
+## Joint specs from _setup_ragdoll; the joints only exist while simulating.
+var _joint_specs: Array[Dictionary] = []
+var _joints: Array[RID] = []
+var _exceptions: Array[Array] = []
+## Body pairs that are not allowed to collide, keyed by `_pair_key`.
+var _excepted := {}
 var _blood_pool_delay := -1.0
 var _pitch := 0.0
-var _leg_yaw := 0.0
+var _direction := 0
+var _crouching := false
+var _death_carry := Vector3.ZERO
+var _helmet: MeshInstance3D
+var _helmet_parts: Dictionary = {}
+var _wound_bone := &"Spine2"
+var _wound_push := Vector3.BACK
+var _bleed_left := 0.0
+var _pulse_wait := 0.0
+var _pools_left := 0
+var _clip_speeds: Dictionary = ANIMATIONS.get_meta("speeds", {})
 var _flinch := Vector2.ZERO
 var _kick := 0.0
 var _dead := false
@@ -73,6 +130,7 @@ func _ready() -> void:
 	_ik.place_gun = _place_gun
 	_ik.set_fingers(ArmIK.HANDS.soldier_fingers.rest)
 	_setup_ragdoll()
+	_split_helmet()
 	for mesh: MeshInstance3D in _model.find_children("*", "MeshInstance3D", true, false):
 		if mesh.mesh == null:
 			continue
@@ -90,6 +148,7 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if _scale_fix != null:
 		_scale_fix.active = false
+	_free_joints()
 	if _ragdoll != null and _ragdoll.active:
 		_ragdoll.physical_bones_stop_simulation()
 		_ragdoll.active = false
@@ -118,13 +177,19 @@ func reset() -> void:
 	_blood_pool_delay = -1.0
 	if _scale_fix != null:
 		_scale_fix.active = false
+	_free_joints()
 	if _ragdoll != null:
 		_ragdoll.physical_bones_stop_simulation()
 		_ragdoll.active = false
 	_ik.active = true
 	_ik.weight = 1.0
 	_model.rotation = Vector3(0, PI, 0)
-	_leg_yaw = 0.0
+	_direction = 0
+	_crouching = false
+	_bleed_left = 0.0
+	_pools_left = 0
+	if _helmet != null:
+		_helmet.visible = true
 	_animation.speed_scale = 1.0
 	_animation.play("Idle", 0.0)
 
@@ -138,6 +203,10 @@ func fire() -> void:
 	_kick = 1.0
 	if is_instance_valid(gun):
 		gun.fire_flash(true)
+		var actor := get_parent() as Combatant
+		if actor != null and actor.controller != null and actor.controller.effects != null and is_inside_tree():
+			var side := gun.global_basis.x.normalized()
+			actor.controller.effects.eject_casing(gun.to_global(gun.ejector_point), side, actor.velocity * 0.5)
 
 
 ## `from` is the world position the hit came from.
@@ -166,30 +235,220 @@ func hit_zone_for_point(world_point: Vector3) -> StringName:
 	return &"chest"
 
 
-func die(from: Vector3, hit_impulse := Vector3.ZERO, hit_zone := &"chest", carry_velocity := Vector3.ZERO) -> void:
+## Every death is a physical ragdoll that starts from the pose and the limb momentum of the
+## animation, shoved at the body part that was hit. With ragdolls switched off a clip plays.
+func die(from: Vector3, hit_impulse := Vector3.ZERO, hit_zone := &"chest", carry_velocity := Vector3.ZERO, blast := false, hit_bone := &"") -> void:
 	_dead = true
+	_death_carry = carry_velocity
 	_reload_left = 0.0
 	_blood_pool_delay = 0.42
 	_ik.twist = 0.0
-	if is_instance_valid(gun):
+	var armed := is_instance_valid(gun)
+	if armed:
 		_drop_gun()
+	if hit_zone == &"head":
+		pop_helmet(hit_impulse)
+	_wound_bone = hit_bone if _physical_bones.has(hit_bone) else _zone_bone(hit_zone)
+	_wound_push = hit_impulse.normalized() if hit_impulse.length() > 0.1 else (global_position - from).normalized()
+	_bleed_left = BLEED_SECONDS
+	_pulse_wait = 0.0
+	_pools_left = 2
 	var use_ragdoll := _ragdoll != null and Settings.ragdoll_enabled and is_inside_tree()
 	if use_ragdoll:
+		# Bake the aiming arms into the pose so the fall starts from what was on screen.
+		if armed:
+			_ik.apply()
 		_ik.weight = 0.0
 		_ik.active = false
-		_animation.play("Death01", 0.05, 0.0)
+		var before := _bone_body_transforms()
+		# One step of the animation tells how fast every limb was moving.
+		_animation.advance(MOMENTUM_STEP)
+		_skeleton.force_update_all_bone_transforms()
+		var start := _bone_body_transforms()
+		_animation.pause()
+		var momentum: Dictionary[String, Vector3] = {}
+		for bone in MOMENTUM_BONES:
+			if start.has(bone):
+				var speed := (start[bone].origin - before[bone].origin) / MOMENTUM_STEP * MOMENTUM_SHARE
+				momentum[bone] = speed.limit_length(5.0)
 		_ragdoll.active = true
 		_ragdoll.physical_bones_start_simulation()
+		_place_bodies(start, carry_velocity, momentum)
+		_make_joints()
+		_add_collision_exceptions(start)
 		if _scale_fix != null:
 			_scale_fix.active = true
 		_ragdoll_sleep_left = RAGDOLL_SLEEP_SECONDS
-		_apply_ragdoll_impulse(from, hit_impulse, hit_zone, carry_velocity)
+		_apply_ragdoll_impulse(from, hit_impulse, hit_zone, blast)
 		return
-	var away := from - global_position
-	if Vector2(away.x, away.z).length() > 0.2:
-		_model.global_rotation.y = atan2(away.x, away.z)
 	_animation.speed_scale = 1.0
-	_animation.play("Death01", 0.08, 1.7)
+	_animation.play(_death_clip(from, hit_zone), 0.08)
+
+
+func _zone_bone(zone: StringName) -> StringName:
+	match zone:
+		&"head":
+			return &"Head"
+		&"stomach":
+			return &"Spine"
+		&"arm", &"limb":
+			return &"LeftArm" if randf() < 0.5 else &"RightArm"
+		&"leg":
+			return &"LeftUpLeg" if randf() < 0.5 else &"RightUpLeg"
+	return &"Spine2"
+
+
+## Ray against the soldier's real body parts, in the pose the skeleton has now.
+## Returns {zone, bone, point, distance}, or an empty dictionary when the ray misses them all.
+func hitbox_ray(origin: Vector3, direction: Vector3, max_distance: float) -> Dictionary:
+	if _skeleton == null:
+		return {}
+	var best := INF
+	var found := {}
+	for box: Array in HITBOXES:
+		var from_idx := _skeleton.find_bone(box[0] as String)
+		var to_idx := _skeleton.find_bone(box[1] as String)
+		if from_idx < 0 or to_idx < 0:
+			continue
+		var a := _skeleton.global_transform * _skeleton.get_bone_global_pose(from_idx).origin
+		var b := _skeleton.global_transform * _skeleton.get_bone_global_pose(to_idx).origin
+		var t := _ray_capsule(origin, direction, a, b, box[2] as float)
+		if t >= 0.0 and t <= max_distance:
+			# The head wins over the shoulders and neck it sits in front of.
+			var wins: bool = t < best or (box[3] == &"head" and found.get("zone", &"") != &"head" and t < best + 0.14)
+			if wins:
+				best = minf(t, best)
+				found = {"zone": box[3], "bone": box[4], "point": origin + direction * t, "distance": t}
+	return found
+
+
+## Distance along the ray to the capsule from `a` to `b`, or INF.
+static func _ray_capsule(origin: Vector3, direction: Vector3, a: Vector3, b: Vector3, radius: float) -> float:
+	var ba := b - a
+	var oa := origin - a
+	var baba := ba.dot(ba)
+	var bard := ba.dot(direction)
+	var baoa := ba.dot(oa)
+	var rdoa := direction.dot(oa)
+	var oaoa := oa.dot(oa)
+	var quad := baba - bard * bard
+	var half := baba * rdoa - baoa * bard
+	var c := baba * oaoa - baoa * baoa - radius * radius * baba
+	var h := half * half - quad * c
+	if quad > 1e-9 and h >= 0.0:
+		var t := (-half - sqrt(h)) / quad
+		var along := baoa + t * bard
+		if t >= 0.0 and along > 0.0 and along < baba:
+			return t
+	var best := INF
+	for centre: Vector3 in [a, b]:
+		var oc := origin - centre
+		var bb := direction.dot(oc)
+		var cc := oc.dot(oc) - radius * radius
+		var disc := bb * bb - cc
+		if disc >= 0.0:
+			var t := -bb - sqrt(disc)
+			if t >= 0.0:
+				best = minf(best, t)
+	return best
+
+
+## A hit on the head. The helmet comes off on the second one.
+func head_hit(count: int, direction: Vector3) -> void:
+	if _helmet != null and _helmet.visible:
+		var effects := _effects()
+		if effects != null:
+			effects.headshot_spark(_head_position(), -direction)
+		Sfx.play_at(&"hit_helmet", _head_position(), randf_range(0.95, 1.05), -2.0)
+		if count >= 2:
+			pop_helmet(direction * 6.0)
+
+
+func _head_position() -> Vector3:
+	return _skeleton.global_transform * _skeleton.get_bone_global_pose(_skeleton.find_bone("Head")).origin
+
+
+func _effects() -> Effects:
+	var actor := get_parent() as Combatant
+	if actor == null or actor.controller == null or not is_inside_tree():
+		return null
+	return actor.controller.effects
+
+
+## Cuts the helmet out of the body mesh so it can come off.
+func _split_helmet() -> void:
+	for view: MeshInstance3D in _model.find_children("*", "MeshInstance3D", true, false):
+		var parts := HelmetSplit.split(view.mesh as ArrayMesh, view.skin)
+		if parts.is_empty():
+			continue
+		view.mesh = parts.body
+		_helmet_parts = parts
+		_helmet = MeshInstance3D.new()
+		_helmet.name = "Helmet"
+		_helmet.mesh = parts.helmet
+		_helmet.skin = view.skin
+		view.get_parent().add_child(_helmet)
+		_helmet.skeleton = view.skeleton
+		return
+
+
+## The helmet leaves the head as a loose body that bounces on the floor.
+func pop_helmet(push: Vector3) -> void:
+	if _helmet == null or not _helmet.visible or not is_inside_tree():
+		return
+	var head := _skeleton.find_bone("Head")
+	var xf: Transform3D = _skeleton.global_transform * _skeleton.get_bone_global_pose(head) * (_helmet_parts.bind as Transform3D)
+	var scale_fix := xf.basis.get_scale().x
+	var centre: Vector3 = _helmet_parts.center
+	_helmet.visible = false
+	var parent: Node = _effects() if _effects() != null else get_parent()
+	var body := RigidBody3D.new()
+	body.collision_layer = 8
+	body.collision_mask = 1
+	body.mass = 0.9
+	var material := PhysicsMaterial.new()
+	material.bounce = 0.35
+	material.friction = 0.7
+	body.physics_material_override = material
+	var shape := CollisionShape3D.new()
+	var sphere := SphereShape3D.new()
+	sphere.radius = float(_helmet_parts.radius)
+	shape.shape = sphere
+	body.add_child(shape)
+	var view := MeshInstance3D.new()
+	view.mesh = _helmet_parts.helmet
+	view.position = -centre * scale_fix
+	view.scale = Vector3.ONE * scale_fix
+	body.add_child(view)
+	parent.add_child(body)
+	body.global_transform = Transform3D(xf.basis.orthonormalized(), xf * centre)
+	var away := push.normalized() if push.length() > 0.1 else -global_basis.z
+	body.linear_velocity = away * randf_range(2.5, 4.5) + Vector3.UP * randf_range(2.8, 4.2) + _death_carry * 0.3
+	body.angular_velocity = Vector3(randf_range(-14.0, 14.0), randf_range(-14.0, 14.0), randf_range(-14.0, 14.0))
+	for i in range(_helmets.size() - 1, -1, -1):
+		if not is_instance_valid(_helmets[i]):
+			_helmets.remove_at(i)
+	_helmets.append(body)
+	while _helmets.size() > MAX_HELMETS:
+		var old: RigidBody3D = _helmets.pop_front()
+		old.queue_free()
+	get_tree().create_timer(14.0).timeout.connect(func() -> void:
+		if is_instance_valid(body):
+			body.queue_free())
+
+
+## The authored fall that matches where the bullet came from.
+func _death_clip(from: Vector3, hit_zone: StringName) -> String:
+	if _crouching:
+		return "Death_Crouch"
+	var local := global_basis.inverse() * (from - global_position)
+	var ahead := -local.z
+	var head := hit_zone == &"head"
+	if local.x > absf(ahead) * 1.2:
+		return "Death_Right"
+	if ahead >= 0.0:
+		return "Death_FrontHead" if head else "Death_Front"
+	return "Death_BackHead" if head else "Death_Back"
 
 
 ## Local velocity: x = right, z = back. `pitch` is the aim angle in radians.
@@ -198,10 +457,14 @@ func update_motion(local_velocity: Vector3, pitch: float, crouching: bool, on_fl
 	_kick = lerpf(_kick, 0.0, 1.0 - exp(-18.0 * delta))
 	if _dead:
 		_ik.weight = move_toward(_ik.weight, 0.0, delta * 7.0)
+		_bleed(delta)
 		if _blood_pool_delay > 0.0:
 			_blood_pool_delay -= delta
 			if _blood_pool_delay <= 0.0:
 				_spawn_ragdoll_blood_pool()
+				if _pools_left > 0:
+					_pools_left -= 1
+					_blood_pool_delay = 1.1
 		if _ragdoll_sleep_left > 0.0:
 			_ragdoll_sleep_left -= delta
 			if _ragdoll_sleep_left <= 0.0:
@@ -209,35 +472,42 @@ func update_motion(local_velocity: Vector3, pitch: float, crouching: bool, on_fl
 		return
 	_reload_left = maxf(_reload_left - delta, 0.0)
 	_pitch = pitch
+	_crouching = crouching
 	var speed := Vector2(local_velocity.x, local_velocity.z).length()
-	var yaw := 0.0
-	var backwards := false
-	if speed > 0.4:
-		yaw = atan2(-local_velocity.x, -local_velocity.z)
-		if absf(yaw) > 1.75:
-			backwards = true
-			yaw = wrapf(yaw + PI, -PI, PI)
-	_leg_yaw = lerp_angle(_leg_yaw, yaw, 1.0 - exp(-10.0 * delta))
-	_model.rotation.y = PI + _leg_yaw
 	var clip := "Idle"
 	var rate := 1.0
 	if not on_floor:
 		clip = "Jump"
-	elif crouching:
-		clip = "Crouch_Fwd" if speed > 0.4 else "Crouch_Idle"
-		rate = speed / CROUCH_SPEED if speed > 0.4 else 1.0
-	elif speed > 5.6:
-		clip = "Sprint"
-		rate = speed / SPRINT_SPEED
-	elif speed > 0.4:
-		clip = "Jog_Fwd"
-		rate = speed / JOG_SPEED
+	elif speed <= STILL_BELOW:
+		clip = "Crouch_Idle" if crouching else "Idle"
+	else:
+		_direction = _pick_direction(local_velocity, _direction)
+		var key := DIRECTIONS[_direction]
+		if crouching:
+			clip = "Crouch_" + key
+		elif speed > SPRINT_FROM:
+			clip = "Sprint_" + key
+		elif speed > RUN_FROM:
+			clip = "Run_" + key
+		else:
+			clip = "Walk_" + key
+		rate = speed / maxf(float(_clip_speeds.get(clip, 1.0)), 0.1)
 	if _animation.current_animation != clip:
 		_animation.play(clip)
-	_animation.speed_scale = clampf(rate, 0.6, 1.8) * (-1.0 if backwards else 1.0)
+	_animation.speed_scale = clampf(rate, 0.6, 1.2)
+	# The legs follow the clip for the direction, so the body always faces the aim.
+	_model.rotation.y = PI
 	_ik.aim_pitch = pitch
-	_ik.twist = -_leg_yaw
+	_ik.twist = 0.0
 	_ik.flinch = _flinch
+
+
+## Local velocity has x = right, z = back. A little hysteresis keeps the clip from flickering at a border.
+static func _pick_direction(local_velocity: Vector3, current: int) -> int:
+	var sector := atan2(local_velocity.x, -local_velocity.z) / (PI / 4.0)
+	var best := posmod(roundi(sector), 8)
+	var off := absf(wrapf(sector - float(current), -4.0, 4.0))
+	return current if off < 0.62 else best
 
 
 func _place_gun() -> void:
@@ -267,8 +537,9 @@ func _drop_gun() -> void:
 			var start := gun.global_transform
 			gun.queue_free()
 			gun = null
-			var toss := combatant.velocity * 0.4 + Vector3(randf_range(-1.0, 1.0), 1.8, randf_range(-1.0, 1.0))
-			combatant.controller.spawn_dropped_weapon(combatant.weapon(), start, toss)
+			var toss := _death_carry * 0.5 - global_basis.z * 1.4 + Vector3(randf_range(-0.7, 0.7), 1.6, randf_range(-0.7, 0.7))
+			var tumble := Vector3(randf_range(-4.0, 4.0), randf_range(-3.0, 3.0), randf_range(-4.0, 4.0))
+			combatant.controller.spawn_dropped_weapon(combatant.weapon(), start, toss, true, tumble)
 			return
 	var dropped := gun
 	var start := dropped.global_transform
@@ -298,48 +569,45 @@ func _setup_ragdoll() -> void:
 		skel_scale *= cur.scale.x
 		cur = cur.get_parent() as Node3D
 
-	# [bone_name, child_target_bone, radius, length, mass, joint_type, swing_deg]
+	# [bone_name, child_target_bone, radius, length, mass]
 	var specs: Array = [
-		["Hips", "Spine", 0.13, 0.14, 14.0, PhysicalBone3D.JOINT_TYPE_NONE, 0.0],
-		["Spine", "Spine1", 0.12, 0.13, 8.0, PhysicalBone3D.JOINT_TYPE_CONE, 22.0],
-		["Spine1", "Spine2", 0.12, 0.14, 8.0, PhysicalBone3D.JOINT_TYPE_CONE, 22.0],
-		["Spine2", "Neck", 0.13, 0.18, 10.0, PhysicalBone3D.JOINT_TYPE_CONE, 24.0],
-		["Head", "HeadTop_End", 0.10, 0.20, 4.5, PhysicalBone3D.JOINT_TYPE_CONE, 32.0],
-		["LeftUpLeg", "LeftLeg", 0.075, 0.38, 7.5, PhysicalBone3D.JOINT_TYPE_CONE, 45.0],
-		["LeftLeg", "LeftFoot", 0.055, 0.38, 5.0, PhysicalBone3D.JOINT_TYPE_CONE, 40.0],
-		["RightUpLeg", "RightLeg", 0.075, 0.38, 7.5, PhysicalBone3D.JOINT_TYPE_CONE, 45.0],
-		["RightLeg", "RightLeg_end", 0.055, 0.38, 5.0, PhysicalBone3D.JOINT_TYPE_CONE, 40.0],
-		["LeftArm", "LeftForeArm", 0.052, 0.24, 3.0, PhysicalBone3D.JOINT_TYPE_CONE, 55.0],
-		["LeftForeArm", "LeftHand", 0.044, 0.22, 2.0, PhysicalBone3D.JOINT_TYPE_CONE, 45.0],
-		["RightArm", "RightForeArm", 0.052, 0.24, 3.0, PhysicalBone3D.JOINT_TYPE_CONE, 55.0],
-		["RightForeArm", "RightHand", 0.044, 0.22, 2.0, PhysicalBone3D.JOINT_TYPE_CONE, 45.0],
+		["Hips", "Spine", 0.13, 0.14, 14.0],
+		["Spine", "Spine1", 0.12, 0.13, 8.0],
+		["Spine1", "Spine2", 0.12, 0.14, 8.0],
+		["Spine2", "Neck", 0.13, 0.18, 10.0],
+		["Head", "HeadTop_End", 0.10, 0.20, 4.5],
+		["LeftUpLeg", "LeftLeg", 0.075, 0.38, 7.5],
+		["LeftLeg", "LeftFoot", 0.055, 0.38, 4.0],
+		["LeftFoot", "LeftToeBase", 0.04, 0.12, 1.5],
+		["RightUpLeg", "RightLeg", 0.075, 0.38, 7.5],
+		["RightLeg", "RightFoot", 0.055, 0.38, 4.0],
+		["RightFoot", "RightToeBase", 0.04, 0.12, 1.5],
+		["LeftArm", "LeftForeArm", 0.052, 0.24, 3.0],
+		["LeftForeArm", "LeftHand", 0.044, 0.22, 2.0],
+		["RightArm", "RightForeArm", 0.052, 0.24, 3.0],
+		["RightForeArm", "RightHand", 0.044, 0.22, 2.0],
 	]
 
-	var sim_bones: Dictionary[int, bool] = {}
+	var sim_bones: Dictionary[int, PhysicalBone3D] = {}
 	for spec: Array in specs:
 		var bone_name: String = spec[0]
-		var child_name: String = "RightFoot" if spec[1] == "RightLeg_end" else spec[1]
+		var child_name: String = spec[1]
 		var bone_idx := _skeleton.find_bone(bone_name)
 		if bone_idx < 0:
 			continue
-		sim_bones[bone_idx] = true
 		var pb := PhysicalBone3D.new()
 		pb.name = "PB_" + bone_name
 		pb.bone_name = bone_name
 		pb.collision_layer = 8  # layer 4: ragdoll
-		pb.collision_mask = 1   # world
+		pb.collision_mask = 1 | 8   # world and other ragdoll bodies
 		pb.mass = spec[4]
-		pb.linear_damp = 1.2
-		pb.angular_damp = 2.4
-		pb.bounce = 0.02
-		pb.friction = 0.95
-		pb.joint_type = spec[5]
-		if pb.joint_type == PhysicalBone3D.JOINT_TYPE_CONE:
-			pb.set("joint_constraints/swing_span", spec[6])
-			pb.set("joint_constraints/twist_span", minf((spec[6] as float) * 0.45, 22.0))
-			pb.set("joint_constraints/bias", 0.2)
-			pb.set("joint_constraints/softness", 0.8)
-			pb.set("joint_constraints/relaxation", 1.0)
+		# Same gravity as the living, otherwise bodies drift down like balloons.
+		pb.gravity_scale = Combatant.GRAVITY / 9.8
+		pb.linear_damp = 0.1
+		pb.angular_damp = 1.5
+		pb.bounce = 0.0
+		pb.friction = 0.9
+		pb.joint_type = PhysicalBone3D.JOINT_TYPE_NONE
 
 		var col := CollisionShape3D.new()
 		var capsule := CapsuleShape3D.new()
@@ -361,6 +629,9 @@ func _setup_ragdoll() -> void:
 		pb.add_child(col)
 		_ragdoll.add_child(pb)
 		_physical_bones[bone_name] = pb
+		sim_bones[bone_idx] = pb
+
+	_setup_joint_specs()
 
 	_scale_fix = _RagdollScaleFix.new()
 	_scale_fix.name = "RagdollScaleFix"
@@ -383,36 +654,241 @@ func _setup_ragdoll() -> void:
 	_skeleton.add_child(_scale_fix)
 
 
-func _apply_ragdoll_impulse(from: Vector3, hit_impulse: Vector3, hit_zone: StringName, carry_velocity: Vector3) -> void:
-	var carry := carry_velocity.limit_length(6.0)
+## Rest position of a bone in rig space, in metres. The character faces -Z.
+func _rest_in_rig(bone_name: String) -> Transform3D:
+	var rest := global_transform.affine_inverse() * _skeleton.global_transform \
+			* _skeleton.get_bone_global_rest(_skeleton.find_bone(bone_name))
+	return rest.orthonormalized()
+
+
+## PhysicalBone3D's own joints sit in the middle of the capsule, so limbs fold up
+## like an accordion. These sit on the real pivots with limits a body can reach.
+func _setup_joint_specs() -> void:
+	_add_cone("Hips", "Spine", "Spine", "Spine1", 0.0, 16.0, 10.0)
+	_add_cone("Spine", "Spine1", "Spine1", "Spine2", 0.0, 16.0, 10.0)
+	_add_cone("Spine1", "Spine2", "Spine2", "Neck", 0.0, 16.0, 10.0)
+	_add_cone("Spine2", "Head", "Neck", "Head", 0.0, 38.0, 35.0)
+	for side: String in ["Left", "Right"]:
+		_add_cone("Spine2", side + "Arm", side + "Arm", side + "ForeArm", 35.0, 75.0, 40.0)
+		_add_hinge(side + "Arm", side + "ForeArm", side + "Hand", Vector3.FORWARD, 135.0)
+		_add_cone("Hips", side + "UpLeg", side + "UpLeg", side + "Leg", 35.0, 50.0, 20.0)
+		_add_hinge(side + "UpLeg", side + "Leg", side + "Foot", Vector3.BACK, 135.0)
+		_add_cone(side + "Leg", side + "Foot", side + "Foot", side + "ToeBase", 0.0, 25.0, 10.0)
+
+
+## `raise` tips the middle of the cone forward from the rest pose, in degrees.
+func _add_cone(parent: String, child: String, pivot: String, towards: String, raise: float, swing: float, twist: float) -> void:
+	if not (_physical_bones.has(parent) and _physical_bones.has(child)):
+		return
+	var at := _rest_in_rig(pivot).origin
+	var along := (_rest_in_rig(towards).origin - at).normalized()
+	var side := Vector3.RIGHT.slide(along).normalized()
+	# Godot's cone twists around X.
+	var frame := Basis(along, side, along.cross(side))
+	_add_joint(parent, child, Transform3D(Basis(Vector3.RIGHT, deg_to_rad(raise)) * frame, at), Transform3D(frame, at),
+			{"swing": deg_to_rad(swing), "twist": deg_to_rad(twist)})
+
+
+## `bends_to` is where the far end moves when the joint flexes.
+func _add_hinge(parent: String, child: String, towards: String, bends_to: Vector3, flex: float) -> void:
+	if not (_physical_bones.has(parent) and _physical_bones.has(child)):
+		return
+	var at := _rest_in_rig(child).origin
+	var along := (at - _rest_in_rig(parent).origin).normalized()
+	var axis := along.cross(bends_to).normalized()
+	var start := Basis(along, axis.cross(along), axis)
+	var lower := (_rest_in_rig(towards).origin - at).slide(axis).normalized()
+	var end := Basis(lower, axis.cross(lower), axis)
+	_add_joint(parent, child, Transform3D(start, at), Transform3D(end, at), {"flex": deg_to_rad(flex)})
+
+
+func _add_joint(parent: String, child: String, parent_frame: Transform3D, child_frame: Transform3D, limits: Dictionary) -> void:
+	var body_a := _rest_in_rig(parent) * _physical_bones[parent].body_offset
+	var body_b := _rest_in_rig(child) * _physical_bones[child].body_offset
+	var spec := {
+		"a": _physical_bones[parent].get_rid(), "b": _physical_bones[child].get_rid(),
+		"frame_a": body_a.affine_inverse() * parent_frame, "frame_b": body_b.affine_inverse() * child_frame,
+		"parent": parent, "child": child,
+	}
+	spec.merge(limits)
+	_joint_specs.append(spec)
+
+
+func _make_joints() -> void:
+	_free_joints()
+	for spec: Dictionary in _joint_specs:
+		var joint := PhysicsServer3D.joint_create()
+		_joints.append(joint)
+		if spec.has("flex"):
+			PhysicsServer3D.joint_make_hinge(joint, spec.a, spec.frame_a, spec.b, spec.frame_b)
+			PhysicsServer3D.hinge_joint_set_flag(joint, PhysicsServer3D.HINGE_JOINT_FLAG_USE_LIMIT, true)
+			PhysicsServer3D.hinge_joint_set_param(joint, PhysicsServer3D.HINGE_JOINT_LIMIT_LOWER, -float(spec.flex))
+			PhysicsServer3D.hinge_joint_set_param(joint, PhysicsServer3D.HINGE_JOINT_LIMIT_UPPER, 0.03)
+		else:
+			PhysicsServer3D.joint_make_cone_twist(joint, spec.a, spec.frame_a, spec.b, spec.frame_b)
+			PhysicsServer3D.cone_twist_joint_set_param(joint, PhysicsServer3D.CONE_TWIST_JOINT_SWING_SPAN, spec.swing)
+			PhysicsServer3D.cone_twist_joint_set_param(joint, PhysicsServer3D.CONE_TWIST_JOINT_TWIST_SPAN, spec.twist)
+		PhysicsServer3D.joint_disable_collisions_between_bodies(joint, true)
+
+
+func _free_joints() -> void:
+	for joint in _joints:
+		PhysicsServer3D.free_rid(joint)
+	_joints.clear()
+	for pair: Array in _exceptions:
+		PhysicsServer3D.body_remove_collision_exception(pair[0], pair[1])
+	_exceptions.clear()
+	_excepted.clear()
+
+
+## Limbs must not pass through each other, but the pairs that already overlap in the pose
+## the soldier dies in (shoulder against chest, thigh against hips) would push apart
+## violently. Those pairs never collide; every other pair does.
+func _add_collision_exceptions(start: Dictionary[String, Transform3D]) -> void:
+	var names: Array = _physical_bones.keys()
+	for i in names.size():
+		for j in range(i + 1, names.size()):
+			var a: String = names[i]
+			var b: String = names[j]
+			var ends_a := _capsule_ends(a, start[a])
+			var ends_b := _capsule_ends(b, start[b])
+			var gap := _segment_distance(ends_a[0], ends_a[1], ends_b[0], ends_b[1]) - _capsule_radius(a) - _capsule_radius(b)
+			if gap < 0.02:
+				PhysicsServer3D.body_add_collision_exception(_physical_bones[a].get_rid(), _physical_bones[b].get_rid())
+				_exceptions.append([_physical_bones[a].get_rid(), _physical_bones[b].get_rid()])
+				_excepted[_pair_key(a, b)] = true
+
+
+func _pair_key(a: String, b: String) -> String:
+	return a + "|" + b if a < b else b + "|" + a
+
+
+func _capsule_radius(bone: String) -> float:
+	return ((_physical_bones[bone].get_child(0) as CollisionShape3D).shape as CapsuleShape3D).radius
+
+
+## End points of the capsule's core line for a body placed at `body`.
+func _capsule_ends(bone: String, body: Transform3D) -> Array[Vector3]:
+	var capsule := (_physical_bones[bone].get_child(0) as CollisionShape3D).shape as CapsuleShape3D
+	var half := maxf(capsule.height * 0.5 - capsule.radius, 0.0)
+	var axis := body.basis.y.normalized() * half
+	return [body.origin - axis, body.origin + axis]
+
+
+static func _segment_distance(p1: Vector3, q1: Vector3, p2: Vector3, q2: Vector3) -> float:
+	var d1 := q1 - p1
+	var d2 := q2 - p2
+	var r := p1 - p2
+	var a := d1.dot(d1)
+	var e := d2.dot(d2)
+	var f := d2.dot(r)
+	var s := 0.0
+	var t := 0.0
+	if a <= 1e-9 and e <= 1e-9:
+		return r.length()
+	if a <= 1e-9:
+		t = clampf(f / e, 0.0, 1.0)
+	else:
+		var c := d1.dot(r)
+		if e <= 1e-9:
+			s = clampf(-c / a, 0.0, 1.0)
+		else:
+			var b := d1.dot(d2)
+			var denom := a * e - b * b
+			s = clampf((b * f - c * e) / denom, 0.0, 1.0) if denom > 1e-9 else 0.0
+			t = (b * s + f) / e
+			if t < 0.0:
+				t = 0.0
+				s = clampf(-c / a, 0.0, 1.0)
+			elif t > 1.0:
+				t = 1.0
+				s = clampf((b - c) / a, 0.0, 1.0)
+	return (p1 + d1 * s).distance_to(p2 + d2 * t)
+
+
+## Where every ragdoll body belongs for the pose the skeleton has right now.
+func _bone_body_transforms() -> Dictionary[String, Transform3D]:
+	var out: Dictionary[String, Transform3D] = {}
+	for bone: String in _physical_bones:
+		var pose := _skeleton.global_transform * _skeleton.get_bone_global_pose(_skeleton.find_bone(bone))
+		out[bone] = pose.orthonormalized() * _physical_bones[bone].body_offset
+	return out
+
+
+func _place_bodies(start: Dictionary[String, Transform3D], carry_velocity: Vector3, momentum: Dictionary[String, Vector3] = {}) -> void:
+	var carry := Vector3(carry_velocity.x, clampf(carry_velocity.y, -6.0, RAGDOLL_MAX_RISE), carry_velocity.z)
+	carry = Vector3(carry.x * RAGDOLL_CARRY, carry.y, carry.z * RAGDOLL_CARRY)
+	# The gun hold can pull a shoulder off its socket. Close the gaps first, or the
+	# joints snap shut and throw the body. Specs are ordered parent first.
+	for spec: Dictionary in _joint_specs:
+		var socket := start[spec.parent as String] * (spec.frame_a as Transform3D)
+		var ball := start[spec.child as String] * (spec.frame_b as Transform3D)
+		start[spec.child as String].origin += socket.origin - ball.origin
+	for bone: String in start:
+		var pb := _physical_bones[bone]
+		pb.global_transform = start[bone]
+		var body := pb.get_rid()
+		PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_TRANSFORM, start[bone])
+		PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, carry + momentum.get(bone, Vector3.ZERO))
+		PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, Vector3.ZERO)
+		PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_SLEEPING, false)
+
+
+## The bullet jerks the part it hit; the legs give way under the rest.
+func _apply_ragdoll_impulse(from: Vector3, hit_impulse: Vector3, hit_zone: StringName, blast := false) -> void:
+	var push := hit_impulse
+	if push.length_squared() < 0.01:
+		push = global_position - from
+		push.y = 0.0
+		push = push.normalized() * 8.0
+	push.y = clampf(push.y, -4.0, 8.0 if blast else 2.0)
+	push = push.limit_length(26.0 if blast else 14.0)
+	if hit_zone == &"head":
+		push *= 0.7
+	var target := String(_wound_bone)
+	if _physical_bones.has(target):
+		_physical_bones[target].apply_central_impulse(push)
+	if target != "Spine2" and _physical_bones.has("Spine2"):
+		_physical_bones["Spine2"].apply_central_impulse(push * 0.5)
+	# The knees give way, which drops the body instead of leaving it to topple stiffly.
+	var buckle := -global_basis.z.normalized()
+	for side: String in ["Left", "Right"]:
+		if _physical_bones.has(side + "Leg"):
+			_physical_bones[side + "UpLeg"].apply_central_impulse(buckle * randf_range(1.5, 4.0))
+			_physical_bones[side + "Leg"].apply_central_impulse(-buckle * randf_range(0.5, 2.5))
+
+
+func _physics_process(_delta: float) -> void:
+	if not _dead or _ragdoll_sleep_left <= 0.0:
+		return
 	for pb: PhysicalBone3D in _physical_bones.values():
-		PhysicsServer3D.body_set_state(pb.get_rid(), PhysicsServer3D.BODY_STATE_SLEEPING, false)
-		if carry.length_squared() > 0.01:
-			pb.apply_central_impulse(carry * pb.mass * 0.45)
-	var impulse := hit_impulse.limit_length(7.5)
-	if impulse.length_squared() < 0.01:
-		var dir := (global_position - from)
-		dir.y = 0.25
-		impulse = dir.normalized() * 5.0
-	var target_bone := "Spine2"
-	match hit_zone:
-		&"head":
-			target_bone = "Head"
-		&"stomach":
-			target_bone = "Hips"
-		&"limb":
-			target_bone = "LeftUpLeg" if randf() < 0.5 else "RightUpLeg"
-	if _physical_bones.has(target_bone):
-		var bone := _physical_bones[target_bone]
-		var mult := 1.25 if hit_zone == &"head" else 1.0
-		bone.apply_impulse(impulse * mult + Vector3.UP * 1.2, Vector3(0, 0.03, 0))
-	if hit_zone == &"head" and _physical_bones.has("Spine2"):
-		_physical_bones["Spine2"].apply_central_impulse(impulse * 0.45)
+		var body := pb.get_rid()
+		var v: Vector3 = PhysicsServer3D.body_get_state(body, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY)
+		var limited := Vector3(v.x, minf(v.y, RAGDOLL_MAX_RISE * 2.0), v.z).limit_length(RAGDOLL_MAX_SPEED)
+		if not limited.is_equal_approx(v):
+			PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, limited)
 
 
 func _set_ragdoll_sleeping(value: bool) -> void:
 	for pb: PhysicalBone3D in _physical_bones.values():
 		PhysicsServer3D.body_set_state(pb.get_rid(), PhysicsServer3D.BODY_STATE_SLEEPING, value)
+
+
+## Pulses of blood from the wound for the first seconds after death, weaker as time passes.
+func _bleed(delta: float) -> void:
+	if _bleed_left <= 0.0 or not _physical_bones.has(String(_wound_bone)):
+		return
+	_bleed_left -= delta
+	_pulse_wait -= delta
+	if _pulse_wait > 0.0:
+		return
+	_pulse_wait = PULSE_EVERY + (1.0 - _bleed_left / BLEED_SECONDS) * 0.12
+	var effects := _effects()
+	if effects == null:
+		return
+	var at: Vector3 = (_physical_bones[String(_wound_bone)] as PhysicalBone3D).global_position
+	var spray := (Vector3.UP * 1.1 + _wound_push * 0.6 + Vector3(randf_range(-0.5, 0.5), 0.0, randf_range(-0.5, 0.5))).normalized()
+	effects.blood_spurt(at, spray)
 
 
 func _spawn_ragdoll_blood_pool() -> void:

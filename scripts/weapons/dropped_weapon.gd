@@ -12,7 +12,7 @@ var _ring: MeshInstance3D
 var _age := 0.0
 
 
-static func create(state: WeaponState, at: Transform3D, throw_vel: Vector3) -> DroppedWeapon:
+static func create(state: WeaponState, at: Transform3D, throw_vel: Vector3, spin := Vector3.ZERO) -> DroppedWeapon:
 	var pickup := DroppedWeapon.new()
 	pickup.weapon_data = state.data
 	pickup.ammo = state.ammo
@@ -20,6 +20,7 @@ static func create(state: WeaponState, at: Transform3D, throw_vel: Vector3) -> D
 	pickup.attachments = state.attachments.duplicate()
 	pickup.global_transform = at
 	pickup.linear_velocity = throw_vel
+	pickup.angular_velocity = spin
 	return pickup
 
 
@@ -29,10 +30,18 @@ func _ready() -> void:
 	mass = 2.5
 	linear_damp = 1.2
 	angular_damp = 3.0
+	# The model lies on its side (rolled a quarter turn), origin at the grip, muzzle towards -Z.
 	var box := BoxShape3D.new()
-	box.size = Vector3(0.24, 0.18, 0.65)
 	var shape := CollisionShape3D.new()
+	var length := 0.6
+	var centre := 0.0
+	if weapon_data != null:
+		var scale := weapon_data.model_scale
+		length = (weapon_data.muzzle.x + 0.06) * scale
+		centre = (weapon_data.grip.x - weapon_data.muzzle.x * 0.5) * scale
+	box.size = Vector3(0.26 * (weapon_data.model_scale if weapon_data != null else 1.0), 0.08, length)
 	shape.shape = box
+	shape.position = Vector3(0.02, 0.0, centre)
 	add_child(shape)
 
 	if weapon_data != null:
