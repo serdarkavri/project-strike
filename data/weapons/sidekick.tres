@@ -1,0 +1,33 @@
+[gd_resource type="Resource" script_class="WeaponData" format=3]
+
+[ext_resource type="PackedScene" path="res://assets/weapons/sidekick.glb" id="1_xyd2t"]
+[ext_resource type="Script" path="res://scripts/weapons/weapon_data.gd" id="2_ho1cb"]
+
+[resource]
+script = ExtResource("2_ho1cb")
+id = &"sidekick"
+display_name = "Sidekick 9"
+slot = 1
+automatic = false
+damage = 26.0
+rounds_per_minute = 420.0
+magazine = 15
+reserve = 60
+reload_time = 1.4
+hip_spread = 1.6
+aim_spread = 0.4
+recoil = 0.8
+max_range = 45.0
+aim_fov = 60.0
+move_multiplier = 1.1
+model = ExtResource("1_xyd2t")
+grip = Vector2(0.03, -0.03)
+support = Vector2(0.036, -0.02)
+magazine_point = Vector2(0.035, -0.05)
+ejector = Vector2(0.085, 0.055)
+sight_height = 0.067
+muzzle = Vector2(0.217, 0.059)
+aim_distance = 0.4
+arms_drop = 0.16
+shot_sounds = 3
+reload_sound = &"reload_pistol"

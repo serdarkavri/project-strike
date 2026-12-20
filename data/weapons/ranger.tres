@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="WeaponData" format=3]
+
+[ext_resource type="PackedScene" path="res://assets/weapons/ranger.glb" id="1_0ruwc"]
+[ext_resource type="Script" path="res://scripts/weapons/weapon_data.gd" id="2_k3d7l"]
+
+[resource]
+script = ExtResource("2_k3d7l")
+id = &"ranger"
+display_name = "Ranger AR"
+damage = 24.0
+rounds_per_minute = 700.0
+reload_time = 2.1
+aim_spread = 0.2
+recoil = 0.55
+model = ExtResource("1_0ruwc")
+ejector = Vector2(0.385, 0.06)
+sight_height = 0.135
+muzzle = Vector2(0.865, 0.065)
+bolt_travel = 0.062

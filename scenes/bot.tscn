@@ -1,0 +1,22 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/actors/bot.gd" id="1_j3l4b"]
+[ext_resource type="Script" path="res://scripts/actors/soldier_rig.gd" id="2_3ixcg"]
+
+[sub_resource type="CapsuleShape3D" id="capsule"]
+radius = 0.35
+height = 1.8
+
+[node name="Bot" type="CharacterBody3D" unique_id=1275829699]
+script = ExtResource("1_j3l4b")
+
+[node name="Collider" type="CollisionShape3D" parent="." unique_id=1635061413]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("capsule")
+
+[node name="Agent" type="NavigationAgent3D" parent="." unique_id=1583229153]
+path_desired_distance = 0.6
+path_max_distance = 3.0
+
+[node name="Rig" type="Node3D" parent="." unique_id=1791993711]
+script = ExtResource("2_3ixcg")

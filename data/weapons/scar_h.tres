@@ -1,0 +1,32 @@
+[gd_resource type="Resource" script_class="WeaponData" format=3]
+
+[ext_resource type="PackedScene" path="res://assets/weapons/scar_h.glb" id="1_scarh"]
+[ext_resource type="Script" path="res://scripts/weapons/weapon_data.gd" id="2_wdata"]
+
+[resource]
+script = ExtResource("2_wdata")
+id = &"scar_h"
+display_name = "SCAR-H 762"
+damage = 37.0
+headshot_multiplier = 1.75
+rounds_per_minute = 600.0
+magazine = 20
+reserve = 100
+reload_time = 2.35
+hip_spread = 2.5
+aim_spread = 0.22
+recoil = 0.88
+max_range = 110.0
+aim_fov = 46.0
+move_multiplier = 0.95
+model = ExtResource("1_scarh")
+grip = Vector2(0.31, -0.045)
+support = Vector2(0.58, 0.028)
+magazine_point = Vector2(0.46, -0.065)
+ejector = Vector2(0.44, 0.058)
+sight_height = 0.1275
+muzzle = Vector2(0.94, 0.045)
+bolt_travel = 0.06
+aim_distance = 0.28
+shot_sounds = 3
+reload_sound = &"reload_rifle"

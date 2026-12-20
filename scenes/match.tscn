@@ -1,0 +1,20 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/match/match_controller.gd" id="1_sil31"]
+[ext_resource type="Script" path="res://scripts/world/arena.gd" id="2_7injp"]
+[ext_resource type="Script" path="res://scripts/world/effects.gd" id="3_ewf1j"]
+[ext_resource type="Script" path="res://scripts/ui/hud.gd" id="4_itti7"]
+
+[node name="Match" type="Node3D" unique_id=2120476055]
+script = ExtResource("1_sil31")
+
+[node name="Arena" type="NavigationRegion3D" parent="." unique_id=2068162959]
+script = ExtResource("2_7injp")
+
+[node name="Actors" type="Node3D" parent="." unique_id=1405910568]
+
+[node name="Effects" type="Node3D" parent="." unique_id=1043937660]
+script = ExtResource("3_ewf1j")
+
+[node name="HUD" type="CanvasLayer" parent="." unique_id=1655687808]
+script = ExtResource("4_itti7")

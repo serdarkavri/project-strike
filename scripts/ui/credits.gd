@@ -1,0 +1,43 @@
+class_name Credits
+extends RefCounted
+## Shown from the main menu. CC BY requires the authors to stay credited.
+
+const LICENSE := "https://creativecommons.org/licenses/by/4.0/"
+## [used for, title, author, source]
+const MODELS: Array = [
+	["Ranger AR, first-person arms and reload animation", "M4 - FPS Weapon Animations Pack (v.1)", "BarcodeGames", "https://sketchfab.com/3d-models/m4-fps-weapon-animations-pack-v1-662fc74dda2646cfb48fc610705768ef"],
+	["LR-300 AR", "LR-300 ML-A Assault Rifle", "Icaro Arrigoni", "https://sketchfab.com/3d-models/lr-300-ml-a-assault-rifle-ac375d2498bd4a59a23a878312b6ac43"],
+	["Hammer 762", "AKM Assault Rifle | Game Ready Model", "kennethtzh", "https://sketchfab.com/3d-models/akm-assault-rifle-game-ready-model-8b6ce77441f8446786e0680d61d327db"],
+	["SCAR-H 762", "Scar-H First-Person (FPS) Animated", "Jainesh Pathak", "https://sketchfab.com/3d-models/scar-h-first-person-fps-animated-404b16a45a224163850df34a20391739"],
+	["Wasp SMG", "H&K MP5A4 SMG w/ dedicated HG", "Javier Clemente García (ElGEOsProds)", "https://sketchfab.com/3d-models/hk-mp5a4-smg-w-dedicated-hg-eaa17c750e0f47cabb6647145c5fc51a"],
+	["CX Scorpio", "Scorpion | First Person Animations (2026 Remake)", "1Matzh", "https://sketchfab.com/3d-models/scorpion-first-person-animations-2026-remake-f2bdfac775344004ad38d0318f0664a4"],
+	["Breacher 12", "Remington 870 (PBR|GR)", "tris.blend", "https://sketchfab.com/3d-models/remington-870-pbrgr-26e37df4c38c4e8a9da8adeb4b66bff6"],
+	["Longbow SR", "SV-98M Sniper rifle", "AlexFinsher", "https://sketchfab.com/3d-models/sv-98m-sniper-rifle-bf79b7f1d4304123823bb345848de80f"],
+	["Bulwark LMG", "M60 Light Machine Gun", "Pieter Ferreira", "https://sketchfab.com/3d-models/m60-light-machine-gun-cbf408387dc94a30abe11afb3698ac13"],
+	["Sidekick 9", "Beretta M9", "emran.bayati", "https://sketchfab.com/3d-models/beretta-m9-d1200d9aa28f466484f7d3fdd7724e76"],
+	["Marshal .44", "GameReady: Colt Python Revolver", "HYQQM", "https://sketchfab.com/3d-models/gameready-colt-python-revolver-3def6e3980e64dfa832f298004ce1b94"],
+	["Knife", "Combat Knife", "OverLord", "https://sketchfab.com/3d-models/combat-knife-48e00da7aeb94530a5d0e0c3d58ca274"],
+	["Grenade", "Defensive Frag Grenade NR 330 C2", "Evhen Avramenko", "https://sketchfab.com/3d-models/defensive-frag-grenade-nr-330-c2-a93bbcd741674088b16c0dc875cdd89e"],
+	["Soldiers", "S.W.A.T. Operator", "Mateusz Woliński", "https://sketchfab.com/3d-models/swat-operator-9e82fabf26194896b5ad4a364d864eab"],
+	["Containers", "Shipping Container", "Egor Gulyushkin", "https://sketchfab.com/3d-models/shipping-container-429e58a328374df4921b8a12bc142b28"],
+	["Crates and barrels", "Crates And Barrels", "Mateusz Woliński", "https://sketchfab.com/3d-models/crates-and-barrels-5ae3c72285474862a89d69c2f2ad2246"],
+	["Road barriers", "Concrete Barrier", "Erroratten", "https://sketchfab.com/3d-models/concrete-barrier-afaab6285c484c36aab250e06727d471"],
+]
+const OTHERS: Array[String] = [
+	"Body animation: Quaternius, Universal Animation Library (CC0), Mixamo-compatible rig",
+	"Tactical props (fuel cans & ammo boxes): Quaternius LowPoly FPS / itch.io & Poly Pizza (CC0)",
+	"PBR Textures (Poly Haven, CC0 1K): asphalt_02, red_brick_03, concrete_floor_worn_001, concrete_wall_008, plastered_wall_04, metal_plate, corrugated_iron_02",
+	"Sounds: OpenGameArt.org, The Free Firearm Sound Library, 100 CC0 SFX, 100 CC0 metal and wood SFX, "
+		+ "Different steps, Gun reload sounds, Gun reload lock or click sound (all CC0) + procedural CS2 audio",
+	"Engine: Godot Engine (MIT), godotengine.org/license",
+]
+
+
+static func text() -> String:
+	var lines: Array[String] = ["3D models from Sketchfab, licensed CC BY 4.0 (" + LICENSE + ").",
+		"Changed for this game: scaled, polygons and textures reduced, parts removed or recoloured.", ""]
+	for row: Array in MODELS:
+		lines.append("%s: \"%s\" by %s\n    %s" % row)
+	lines.append("")
+	lines.append_array(OTHERS)
+	return "\n".join(lines)

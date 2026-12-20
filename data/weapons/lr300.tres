@@ -1,0 +1,33 @@
+[gd_resource type="Resource" script_class="WeaponData" format=3]
+
+[ext_resource type="PackedScene" path="res://assets/weapons/lr300.glb" id="1_lr300"]
+[ext_resource type="Script" path="res://scripts/weapons/weapon_data.gd" id="2_wdata"]
+
+[resource]
+script = ExtResource("2_wdata")
+id = &"lr300"
+display_name = "LR-300 AR"
+damage = 25.0
+headshot_multiplier = 1.65
+rounds_per_minute = 780.0
+magazine = 30
+reserve = 120
+reload_time = 2.0
+hip_spread = 2.0
+aim_spread = 0.18
+recoil = 0.52
+max_range = 92.0
+aim_fov = 49.0
+move_multiplier = 1.02
+model = ExtResource("1_lr300")
+grip = Vector2(0.285, -0.042)
+support = Vector2(0.56, 0.036)
+magazine_point = Vector2(0.455, -0.068)
+ejector = Vector2(0.42, 0.058)
+sight_height = 0.1325
+muzzle = Vector2(0.85, 0.064)
+aim_pitch_deg = -1.6
+bolt_travel = 0.058
+aim_distance = 0.26
+shot_sounds = 2
+reload_sound = &"reload_rifle"

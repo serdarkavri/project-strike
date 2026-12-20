@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="WeaponData" format=3]
+
+[ext_resource type="PackedScene" path="res://assets/weapons/hammer.glb" id="1_hg7e5"]
+[ext_resource type="Script" path="res://scripts/weapons/weapon_data.gd" id="2_gokuk"]
+
+[resource]
+script = ExtResource("2_gokuk")
+id = &"hammer"
+display_name = "Hammer 762"
+damage = 33.0
+rounds_per_minute = 580.0
+reserve = 90
+reload_time = 2.4
+hip_spread = 2.8
+aim_spread = 0.3
+recoil = 0.95
+move_multiplier = 0.97
+model = ExtResource("1_hg7e5")
+grip = Vector2(0.2625, -0.0095)
+support = Vector2(0.56, 0.053)
+magazine_point = Vector2(0.45, -0.04)
+ejector = Vector2(0.4, 0.1)
+sight_height = 0.128
+muzzle = Vector2(0.88, 0.08)
+shot_sounds = 3

@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="WeaponData" format=3]
+
+[ext_resource type="PackedScene" path="res://assets/weapons/wasp.glb" id="1_k1175"]
+[ext_resource type="Script" path="res://scripts/weapons/weapon_data.gd" id="2_ip5aw"]
+
+[resource]
+script = ExtResource("2_ip5aw")
+id = &"wasp"
+display_name = "Wasp SMG"
+damage = 19.0
+headshot_multiplier = 1.4
+rounds_per_minute = 900.0
+magazine = 32
+reserve = 160
+reload_time = 1.8
+hip_spread = 1.9
+aim_spread = 0.6
+recoil = 0.4
+max_range = 50.0
+aim_fov = 56.0
+move_multiplier = 1.08
+model = ExtResource("1_k1175")
+grip = Vector2(0.29, -0.04)
+support = Vector2(0.53, 0.036)
+magazine_point = Vector2(0.455, -0.055)
+ejector = Vector2(0.39, 0.095)
+sight_height = 0.133
+muzzle = Vector2(0.7, 0.108)
+bolt_travel = 0.05
+aim_distance = 0.3
+shot_sounds = 3

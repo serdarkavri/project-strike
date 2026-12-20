@@ -1,0 +1,29 @@
+[gd_resource type="Resource" script_class="WeaponData" format=3]
+
+[ext_resource type="PackedScene" path="res://assets/weapons/bulwark.glb" id="1_n4eoe"]
+[ext_resource type="Script" path="res://scripts/weapons/weapon_data.gd" id="2_x0pow"]
+
+[resource]
+script = ExtResource("2_x0pow")
+id = &"bulwark"
+display_name = "Bulwark LMG"
+damage = 27.0
+headshot_multiplier = 1.5
+rounds_per_minute = 640.0
+magazine = 80
+reserve = 160
+reload_time = 4.6
+hip_spread = 3.6
+aim_spread = 0.45
+recoil = 0.75
+max_range = 100.0
+aim_fov = 52.0
+move_multiplier = 0.86
+model = ExtResource("1_n4eoe")
+grip = Vector2(0.294, -0.064)
+support = Vector2(0.59, -0.035)
+magazine_point = Vector2(0.37, -0.07)
+ejector = Vector2(0.4, 0.05)
+sight_height = 0.122
+muzzle = Vector2(1.08, 0.038)
+shot_sounds = 3

@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="WeaponData" format=3]
+
+[ext_resource type="PackedScene" path="res://assets/weapons/longbow.glb" id="1_d1htj"]
+[ext_resource type="Script" path="res://scripts/weapons/weapon_data.gd" id="2_wfwf4"]
+
+[resource]
+script = ExtResource("2_wfwf4")
+id = &"longbow"
+display_name = "Longbow SR"
+automatic = false
+damage = 90.0
+headshot_multiplier = 2.0
+rounds_per_minute = 48.0
+magazine = 5
+reserve = 30
+reload_time = 3.0
+hip_spread = 6.0
+aim_spread = 0.02
+recoil = 3.5
+max_range = 200.0
+aim_fov = 18.0
+move_multiplier = 0.92
+has_scope = true
+model = ExtResource("1_d1htj")
+grip = Vector2(0.318, -0.075)
+support = Vector2(0.6, -0.012)
+magazine_point = Vector2(0.465, -0.045)
+ejector = Vector2(0.45, 0.05)
+sight_height = 0.088
+sight_side = -0.0148
+muzzle = Vector2(1.2, 0.03)

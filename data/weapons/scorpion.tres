@@ -1,0 +1,32 @@
+[gd_resource type="Resource" script_class="WeaponData" format=3]
+
+[ext_resource type="PackedScene" path="res://assets/weapons/scorpion.glb" id="1_scorp"]
+[ext_resource type="Script" path="res://scripts/weapons/weapon_data.gd" id="2_wdata"]
+
+[resource]
+script = ExtResource("2_wdata")
+id = &"scorpion"
+display_name = "CX Scorpio"
+damage = 21.0
+headshot_multiplier = 1.45
+rounds_per_minute = 1050.0
+magazine = 35
+reserve = 175
+reload_time = 1.85
+hip_spread = 1.75
+aim_spread = 0.48
+recoil = 0.38
+max_range = 55.0
+aim_fov = 55.0
+move_multiplier = 1.09
+model = ExtResource("1_scorp")
+grip = Vector2(0.25, -0.035)
+support = Vector2(0.47, 0.022)
+magazine_point = Vector2(0.40, -0.055)
+ejector = Vector2(0.36, 0.052)
+sight_height = 0.092
+muzzle = Vector2(0.66, 0.038)
+model_scale = 1.18
+aim_distance = 0.32
+shot_sounds = 2
+reload_sound = &"reload_rifle"

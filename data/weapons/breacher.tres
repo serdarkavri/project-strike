@@ -1,0 +1,36 @@
+[gd_resource type="Resource" script_class="WeaponData" format=3]
+
+[ext_resource type="PackedScene" path="res://assets/weapons/breacher.glb" id="1_gx3i5"]
+[ext_resource type="Script" path="res://scripts/weapons/weapon_data.gd" id="2_4ftku"]
+
+[resource]
+script = ExtResource("2_4ftku")
+id = &"breacher"
+display_name = "Breacher 12"
+automatic = false
+damage = 14.0
+headshot_multiplier = 1.2
+pellets = 9
+rounds_per_minute = 75.0
+magazine = 7
+reserve = 35
+reload_time = 2.9
+hip_spread = 4.0
+aim_spread = 2.8
+recoil = 2.6
+max_range = 28.0
+aim_fov = 58.0
+model = ExtResource("1_gx3i5")
+grip = Vector2(0.28, -0.015)
+support = Vector2(0.6, 0)
+magazine_point = Vector2(0.43, 0.02)
+ejector = Vector2(0.46, 0.06)
+sight_height = 0.0875
+muzzle = Vector2(1, 0.072)
+grip_tilt = 12.0
+reload_style = 1
+bolt_travel = 0.07
+pump_action = true
+arms_drop = 0.1
+hip_offset = Vector3(0, 0.03, 0)
+reload_sound = &"reload_shell"
