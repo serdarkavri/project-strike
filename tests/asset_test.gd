@@ -173,6 +173,25 @@ func _test_soldier() -> void:
 	_check(max_drawn_off < 0.05 and max_gap < 0.06,
 		"ragdoll drawn on its bodies with closed joints (off=%.3fm, gap=%.3fm)" % [max_drawn_off, max_gap])
 	_check(hips.y < rig.global_position.y + 0.35, "body lies on the floor after 1.5 s (hips %.2fm)" % (hips.y - rig.global_position.y))
+	# Worst case: a sprinting soldier takes an oversized head shot. Caps keep the joints shut.
+	rig.reset()
+	rig.set_weapon(Game.WEAPONS[0])
+	rig.die(Vector3(0, 1, 5), Vector3(0, 40, -400), &"head", Vector3(0, 0, -30), false, &"Head")
+	var fastest := 0.0
+	var worst_gap := 0.0
+	for i in 45:
+		await get_tree().physics_frame
+		for pb: PhysicalBone3D in rig._physical_bones.values():
+			fastest = maxf(fastest, (PhysicsServer3D.body_get_state(pb.get_rid(), PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY) as Vector3).length())
+		# The first frames still show the pose before the solver has closed the sockets.
+		if i < 3:
+			continue
+		for spec: Dictionary in rig._joint_specs:
+			var socket := (rig._physical_bones[spec.parent] as PhysicalBone3D).global_transform * (spec.frame_a as Transform3D)
+			var ball := (rig._physical_bones[spec.child] as PhysicalBone3D).global_transform * (spec.frame_b as Transform3D)
+			worst_gap = maxf(worst_gap, socket.origin.distance_to(ball.origin))
+	_check(fastest < SoldierRig.RAGDOLL_MAX_SPEED * 1.6 and worst_gap < 0.1,
+		"capped head-shot shove keeps joints shut (speed=%.1f m/s, gap=%.3fm)" % [fastest, worst_gap])
 	rig.reset()
 	_check(not rig._ragdoll.active, "ragdoll stops cleanly on respawn reset")
 	parent.queue_free()

@@ -5,34 +5,71 @@ extends Node3D
 enum Surface { CONCRETE, METAL, WOOD }
 
 const MAX_HOLES := 96
-const MAX_BLOOD_DECALS := 64
-const MAX_BLOOD_DROPS := 64
+const MAX_BLOOD_DECALS := 80
+const MAX_BLOOD_DROPS := 48
+const MAX_SPATTER := 64
+const MAX_RUNS := 24
+## Layered splats one frame may spawn (a shotgun volley is nine rays).
+const SPLAT_BUDGET := 10
+## Fresh blood is dark cherry and glossy; over 10-15 s it dries to a matte brown-grey.
+const WET_TINT := Color(0.4, 0.012, 0.03, 1.0)
+const DRY_TINT := Color(0.19, 0.13, 0.11, 0.86)
+const RUN_WET_TINT := Color(0.46, 0.015, 0.035, 1.0)
+const RUN_DRY_TINT := Color(0.22, 0.15, 0.12, 0.8)
+const WET_ROUGHNESS := 0.18
+const DRY_ROUGHNESS := 0.9
+const DRY_TIME_MIN := 10.0
+const DRY_TIME_MAX := 15.0
+## How big a hit splashes by zone (head, chest, limb) and by weapon (per pellet for shotguns).
+const ZONE_BLOOD := {&"head": 1.35, &"chest": 1.0, &"stomach": 1.0, &"arm": 0.65, &"leg": 0.65}
+const WEAPON_BLOOD := {&"longbow": 1.6, &"marshal": 1.35, &"breacher": 1.25, &"bulwark": 1.1, &"scar_h": 1.1, &"hammer": 1.1}
 const BURSTS := 14
 const CASINGS := 32
 const TRACERS := 48
 const EXPLOSIONS := 4
 const TRACER_SPEED := 260.0
-## Blood splat atlas (4 x 4 cells), Gilla Blood Splatter VFX.
-## Loaded at run time: a copy of the project that has not imported the atlas yet falls back
-## to the painted single splat instead of failing to compile.
-const SPLATS_PATH := "res://assets/textures/blood_splats.png"
-const SPLAT_CELLS := 4
+## Procedural blood atlas: 2 x 2 cells of 256 px, painted once in _ready (no imported asset).
+## Cells 0-1 are wall/arterial sprays, cells 2-3 are floor pools with ragged edges.
+const SPLAT_SIZE := 256
+const SPLAT_CELLS := 2
 
 static var _flash: ImageTexture
 static var _soft: ImageTexture
 static var _hole: ImageTexture
-static var _blood_decal: ImageTexture
+static var _splat_atlas: ImageTexture
+static var _run_tex: ImageTexture
+static var _streak_tex: ImageTexture
+static var _spray_tex: ImageTexture
+
+
+## One pooled stain: grows from `s0` to `s1` over `grow` seconds and keeps darkening until `dry`.
+class Stain extends RefCounted:
+	var view: MeshInstance3D
+	var mat: StandardMaterial3D
+	var wet := Color.WHITE
+	var dried := Color.WHITE
+	var age := 99.0
+	var grow := 0.1
+	var dry := 10.0
+	var s0 := Vector3.ONE
+	var s1 := Vector3.ONE
 
 var _pools: Dictionary[StringName, Array] = {}
 var _next: Dictionary[StringName, int] = {}
 var _holes: Array[MeshInstance3D] = []
 var _next_hole := 0
-var _blood_decals: Array[MeshInstance3D] = []
+var _stains: Array[Stain] = []
 var _next_blood := 0
-var _blood_drops: Array[MeshInstance3D] = []
-var _splat_meshes: Array[Mesh] = []
-var _casing_sound_wait := 0.0
+var _drops: Array[Stain] = []
 var _next_drop := 0
+var _spatter: Array[Stain] = []
+var _next_spatter := 0
+var _runs: Array[Stain] = []
+var _next_run := 0
+var _splat_budget := SPLAT_BUDGET
+var _splat_meshes: Array[Mesh] = []
+var _pool_meshes: Array[Mesh] = []
+var _casing_sound_wait := 0.0
 
 var _casings: Array[MeshInstance3D] = []
 var _casing_speed: Array[Vector3] = []
@@ -61,10 +98,23 @@ func _ready() -> void:
 	_make_pool(&"sparks", _particles(12, 0.28, Color(1.0, 0.75, 0.35), 0.022, 6.5, -9.0, true, null))
 	_make_pool(&"headshot_sparks", _particles(16, 0.32, Color(1.0, 0.9, 0.48), 0.032, 7.5, -9.5, true, null))
 	_make_pool(&"splinters", _particles(9, 0.5, Color(0.5, 0.33, 0.18), 0.035, 3.6, -10.0, false, null))
-	_make_pool(&"blood", _particles(20, 0.48, Color(0.54, 0.02, 0.02, 0.96), 0.085, 3.8, -8.5, false, soft_texture()))
-	_make_pool(&"blood_gush", _particles(26, 0.58, Color(0.45, 0.01, 0.01, 0.98), 0.11, 5.4, -10.5, false, soft_texture()))
-	_make_pool(&"blood_drip", _particles(6, 0.52, Color(0.48, 0.01, 0.01, 0.95), 0.048, 0.95, -13.5, false, soft_texture()))
-	_make_pool(&"mist", _particles(8, 0.42, Color(0.55, 0.03, 0.03, 0.52), 0.30, 1.2, -1.0, false, soft_texture()))
+	# Airborne blood: thin ragged streaks stretched along their velocity, plus a fine speckled spray.
+	_make_pool(&"blood", _streaks(20, 0.48, Color(0.42, 0.012, 0.03, 0.96), 0.2, 0.02, 3.8, -8.5))
+	_make_pool(&"blood_gush", _streaks(26, 0.58, Color(0.36, 0.01, 0.025, 0.98), 0.3, 0.028, 5.4, -10.5))
+	_make_pool(&"blood_drip", _streaks(6, 0.52, Color(0.38, 0.01, 0.025, 0.95), 0.11, 0.014, 0.95, -13.5))
+	_make_pool(&"mist", _particles(14, 0.42, Color(0.45, 0.02, 0.04, 0.55), 0.2, 1.4, -1.0, false, spray_texture()))
+	# Head shot: a tight directional jet and a thin lingering spray.
+	var jet := _streaks(30, 0.5, Color(0.4, 0.01, 0.025, 0.98), 0.36, 0.02, 8.5, -12.0)
+	jet.spread = 11.0
+	jet.initial_velocity_min = 4.5
+	jet.damping_min = 0.5
+	jet.damping_max = 1.8
+	_make_pool(&"blood_jet", jet)
+	var fine := _particles(22, 1.0, Color(0.45, 0.02, 0.04, 0.34), 0.3, 0.9, -0.35, false, spray_texture())
+	fine.spread = 70.0
+	fine.damping_min = 0.3
+	fine.damping_max = 0.7
+	_make_pool(&"mist_fine", fine)
 
 	var hole_quad := QuadMesh.new()
 	hole_quad.size = Vector2(0.11, 0.11)
@@ -78,25 +128,30 @@ func _ready() -> void:
 
 	var blood_mat := StandardMaterial3D.new()
 	var cells := SPLAT_CELLS
-	if ResourceLoader.exists(SPLATS_PATH):
-		blood_mat.albedo_texture = load(SPLATS_PATH) as Texture2D
-	if blood_mat.albedo_texture == null:
-		blood_mat.albedo_texture = _blood_decal_texture()
-		blood_mat.albedo_color = Color.WHITE
-		cells = 1
-	blood_mat.albedo_color = Color(0.82, 0.55, 0.55)
+	blood_mat.albedo_texture = splat_atlas()
+	blood_mat.albedo_color = WET_TINT
 	blood_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
 	blood_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	blood_mat.roughness = 0.2
+	blood_mat.roughness = WET_ROUGHNESS
 	blood_mat.metallic = 0.05
+	blood_mat.metallic_specular = 0.9
 	for cell in cells * cells:
 		_splat_meshes.append(_splat_mesh(cell, cells, blood_mat))
+	_pool_meshes = [_splat_meshes[2], _splat_meshes[3]]
 	var blood_quad := _splat_meshes[0]
 	for i in MAX_BLOOD_DECALS:
-		_blood_decals.append(_hidden_mesh(blood_quad))
-
+		_stains.append(_make_stain(blood_quad, blood_mat, WET_TINT, DRY_TINT))
 	for i in MAX_BLOOD_DROPS:
-		_blood_drops.append(_hidden_mesh(blood_quad))
+		_drops.append(_make_stain(blood_quad, blood_mat, WET_TINT, DRY_TINT))
+	for i in MAX_SPATTER:
+		_spatter.append(_make_stain(blood_quad, blood_mat, WET_TINT, DRY_TINT))
+	# Streaks that creep down walls: a quad hanging from its top edge.
+	var run_mat := blood_mat.duplicate() as StandardMaterial3D
+	run_mat.albedo_texture = _run_texture()
+	run_mat.albedo_color = RUN_WET_TINT
+	var run_mesh := _run_mesh(run_mat)
+	for i in MAX_RUNS:
+		_runs.append(_make_stain(run_mesh, run_mat, RUN_WET_TINT, RUN_DRY_TINT))
 
 	var shell := CylinderMesh.new()
 	shell.top_radius = 0.0027
@@ -146,6 +201,11 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_casing_sound_wait = maxf(_casing_sound_wait - delta, 0.0)
+	_splat_budget = SPLAT_BUDGET
+	_tick_stains(_stains, delta)
+	_tick_stains(_drops, delta)
+	_tick_stains(_spatter, delta)
+	_tick_stains(_runs, delta)
 	for i in CASINGS:
 		if _casing_age[i] > 2.5:
 			_casings[i].visible = false
@@ -207,54 +267,77 @@ func impact(at: Vector3, normal: Vector3, surface: Surface) -> void:
 	hole.scale = Vector3.ONE * randf_range(0.75, 1.2)
 
 
-func blood(at: Vector3, direction: Vector3, lethal: bool = false) -> void:
+## Blood off a hit. `zone` and `power` (weapon strength) scale the burst; a head hit adds a
+## directional jet and a fine mist.
+func blood(at: Vector3, direction: Vector3, lethal: bool = false, zone: StringName = &"", power: float = 1.0) -> void:
 	_emit(&"blood", at, direction)
 	_emit(&"mist", at, direction)
-	if lethal:
+	if lethal or power > 1.3:
 		_emit(&"blood_gush", at, direction)
+	if zone == &"head":
+		_emit(&"blood_jet", at, direction)
+		_emit(&"mist_fine", at, direction)
+		if lethal:
+			_emit(&"blood_jet", at, direction + Vector3.UP * 0.35)
 	Sfx.play_at(&"hit_flesh", at, 1.0, -4.0)
+
+
+## Strength of a wound's splash: weapon x zone.
+static func blood_power(weapon_id: StringName, zone: StringName) -> float:
+	return float(WEAPON_BLOOD.get(weapon_id, 1.0)) * float(ZONE_BLOOD.get(zone, 0.65 if zone != &"" else 1.0))
 
 
 func bleed_drip(at: Vector3) -> void:
 	_emit(&"blood_drip", at, Vector3.DOWN)
 
 
-func blood_drop_floor(at: Vector3, normal: Vector3) -> void:
+## A drop of a wounded actor's blood on the floor. Moving smears it along the way walked.
+func blood_bleed_drip(at: Vector3, normal: Vector3, move: Vector3, severity: float) -> void:
 	if not Settings.decals_enabled:
 		return
-	var drop := _blood_drops[_next_drop]
-	_next_drop = (_next_drop + 1) % MAX_BLOOD_DROPS
-	drop.mesh = _splat_meshes.pick_random()
-	drop.visible = true
-	drop.global_position = at + normal * 0.011
-	_face(drop, normal)
-	drop.rotate_object_local(Vector3.BACK, randf() * TAU)
-	drop.scale = Vector3.ONE * randf_range(0.16, 0.3)
+	var speed := move.length()
+	var stain := _drops[_next_drop]
+	_next_drop = (_next_drop + 1) % _drops.size()
+	stain.view.mesh = _splat_meshes.pick_random()
+	var size := randf_range(0.1, 0.18) * lerpf(0.8, 1.5, severity)
+	var stretch := 1.0 + minf(speed * 0.35, 1.6)
+	var start := Vector3(size * 0.4, size * 0.4 * stretch, 1.0)
+	var end := Vector3(size, size * stretch, 1.0)
+	_place_stain(stain, at + normal * 0.011, normal, start, end, 0.6, randf_range(DRY_TIME_MIN, DRY_TIME_MAX))
+	if speed > 0.4:
+		var along := (move - normal * move.dot(normal)).normalized()
+		var side := along.cross(normal)
+		stain.view.global_basis = Basis(side, along, normal)
+		stain.view.scale = start
+	else:
+		stain.view.rotate_object_local(Vector3.BACK, randf() * TAU)
+		stain.view.scale = start
 
 
-func blood_pool(at: Vector3, normal: Vector3, scale_min := 0.9, scale_max := 1.3) -> void:
+## A pool under a body. It spreads over `grow` seconds while it darkens and loses its sheen.
+func blood_pool(at: Vector3, normal: Vector3, scale_min := 0.9, scale_max := 1.3, grow := 2.8) -> void:
 	if not Settings.decals_enabled:
 		return
-	var decal := _blood_decals[_next_blood]
-	_next_blood = (_next_blood + 1) % MAX_BLOOD_DECALS
-	decal.mesh = _splat_meshes.pick_random()
-	decal.visible = true
-	decal.global_position = at + normal * 0.013
-	_face(decal, normal)
-	decal.rotate_object_local(Vector3.BACK, randf() * TAU)
-	decal.scale = Vector3.ONE * randf_range(scale_min, scale_max)
+	var stain := _stains[_next_blood]
+	_next_blood = (_next_blood + 1) % _stains.size()
+	stain.view.mesh = _pool_meshes.pick_random()
+	var final := randf_range(scale_min, scale_max)
+	_place_stain(stain, at + normal * 0.013, normal, Vector3.ONE * final * 0.12, Vector3.ONE * final, grow, randf_range(DRY_TIME_MIN, DRY_TIME_MAX))
+	stain.view.rotate_object_local(Vector3.BACK, randf() * TAU)
 
 
 ## One pulse of blood from a wound on a dead body, with a splat where it lands.
-func blood_spurt(at: Vector3, direction: Vector3) -> void:
+func blood_spurt(at: Vector3, direction: Vector3, strong := false) -> void:
 	_emit(&"blood", at, direction)
 	_emit(&"blood_gush", at, direction)
+	if strong:
+		_emit(&"blood_jet", at, direction)
 	if not Settings.decals_enabled:
 		return
 	var query := PhysicsRayQueryParameters3D.create(at, at + direction.normalized() * 2.6, 1)
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	if hit and randf() < 0.55:
-		blood_splatter(hit.position as Vector3, hit.normal as Vector3)
+		blood_splatter(hit.position as Vector3, hit.normal as Vector3, 1.15 if strong else 0.8, &"chest")
 
 
 ## The hit helmet's sparks and, for a dead head, a burst of blood.
@@ -262,17 +345,55 @@ func headshot_spark(at: Vector3, direction: Vector3) -> void:
 	_emit(&"headshot_sparks", at, direction)
 
 
-func blood_splatter(at: Vector3, normal: Vector3) -> void:
-	if not Settings.decals_enabled:
+## Layered wet splat on a surface: a main splat, satellite droplets and, on walls, streaks
+## that creep downward. `power` comes from blood_power().
+func blood_splatter(at: Vector3, normal: Vector3, power := 1.0, zone: StringName = &"chest") -> void:
+	if not Settings.decals_enabled or _splat_budget <= 0:
 		return
-	var decal := _blood_decals[_next_blood]
-	_next_blood = (_next_blood + 1) % MAX_BLOOD_DECALS
-	decal.mesh = _splat_meshes.pick_random()
-	decal.visible = true
-	decal.global_position = at + normal * 0.012
-	_face(decal, normal)
-	decal.rotate_object_local(Vector3.BACK, randf() * TAU)
-	decal.scale = Vector3.ONE * randf_range(0.4, 0.85)
+	_splat_budget -= 1
+	var zone_scale := float(ZONE_BLOOD.get(zone, 1.0))
+	var size := randf_range(0.4, 0.85) * clampf(power, 0.5, 2.2) * minf(zone_scale, 1.2)
+	var main := _stains[_next_blood]
+	_next_blood = (_next_blood + 1) % _stains.size()
+	main.view.mesh = _splat_meshes.pick_random()
+	_place_stain(main, at + normal * 0.012, normal, Vector3.ONE * size * 0.45, Vector3.ONE * size, 0.2, randf_range(DRY_TIME_MIN, DRY_TIME_MAX))
+	main.view.rotate_object_local(Vector3.BACK, randf() * TAU)
+
+	var up := Vector3.RIGHT if absf(normal.y) > 0.99 else Vector3.UP
+	var across := up.cross(normal).normalized()
+	var rise := normal.cross(across).normalized()
+	var droplets := clampi(int(1.0 + power * 2.5), 1, 6)
+	for i in droplets:
+		var spot := _spatter[_next_spatter]
+		_next_spatter = (_next_spatter + 1) % _spatter.size()
+		spot.view.mesh = _splat_meshes.pick_random()
+		var angle := randf() * TAU
+		var offset := (across * cos(angle) + rise * sin(angle)) * randf_range(0.12, 0.2 + 0.32 * power)
+		var tiny := randf_range(0.04, 0.12) * clampf(power, 0.6, 1.6)
+		_place_stain(spot, at + offset + normal * 0.014, normal, Vector3.ONE * tiny * 0.5, Vector3.ONE * tiny, 0.12, randf_range(DRY_TIME_MIN, DRY_TIME_MAX))
+		spot.view.rotate_object_local(Vector3.BACK, randf() * TAU)
+
+	if absf(normal.y) < 0.55:
+		var streaks := 1 + int(power > 1.15) + int(zone == &"head")
+		for i in streaks:
+			var run := _runs[_next_run]
+			_next_run = (_next_run + 1) % _runs.size()
+			var width := randf_range(0.022, 0.04) * clampf(power, 0.7, 1.5)
+			var length := randf_range(0.3, 0.7) * clampf(power, 0.6, 1.8)
+			var top := at + across * randf_range(-0.14, 0.14) * power + rise * 0.04
+			# Local Y points down the wall; the quad hangs below its top edge.
+			var down := (Vector3.DOWN - normal * Vector3.DOWN.dot(normal)).normalized()
+			run.view.visible = true
+			run.view.global_position = top + normal * 0.016
+			run.view.global_basis = Basis((-down).cross(normal).normalized(), -down, normal)
+			run.s0 = Vector3(width, 0.04, 1.0)
+			run.s1 = Vector3(width, length, 1.0)
+			run.grow = randf_range(4.0, 7.0)
+			run.dry = randf_range(DRY_TIME_MIN, DRY_TIME_MAX)
+			run.age = 0.0
+			run.view.scale = run.s0
+			run.mat.albedo_color = run.wet
+			run.mat.roughness = WET_ROUGHNESS
 
 
 func tracer(from: Vector3, to: Vector3) -> void:
@@ -330,6 +451,43 @@ func nuke_flash(at: Vector3) -> void:
 	explosion(at, 28.0)
 	explosion(at + Vector3(8.0, 1.0, -8.0), 28.0)
 	explosion(at + Vector3(-8.0, 1.0, 8.0), 28.0)
+
+
+func _make_stain(mesh: Mesh, material: StandardMaterial3D, wet: Color, dried: Color) -> Stain:
+	var stain := Stain.new()
+	stain.view = _hidden_mesh(mesh)
+	stain.mat = material.duplicate() as StandardMaterial3D
+	stain.view.material_override = stain.mat
+	stain.wet = wet
+	stain.dried = dried
+	return stain
+
+
+## Puts a pooled stain on a surface and starts its growth.
+func _place_stain(stain: Stain, at: Vector3, normal: Vector3, from: Vector3, to: Vector3, grow: float, dry: float) -> void:
+	stain.view.visible = true
+	stain.view.global_position = at
+	_face(stain.view, normal)
+	stain.s0 = from
+	stain.s1 = to
+	stain.grow = maxf(grow, 0.01)
+	stain.dry = maxf(dry, grow)
+	stain.age = 0.0
+	stain.view.scale = from
+	stain.mat.albedo_color = stain.wet
+	stain.mat.roughness = WET_ROUGHNESS
+
+
+func _tick_stains(pool: Array[Stain], delta: float) -> void:
+	for stain in pool:
+		if stain.age >= stain.dry:
+			continue
+		stain.age = minf(stain.age + delta, stain.dry)
+		var spread := ease(clampf(stain.age / stain.grow, 0.0, 1.0), 0.4)
+		stain.view.scale = stain.s0.lerp(stain.s1, spread)
+		var dried := smoothstep(0.1, 1.0, stain.age / stain.dry)
+		stain.mat.albedo_color = stain.wet.lerp(stain.dried, dried)
+		stain.mat.roughness = lerpf(WET_ROUGHNESS, DRY_ROUGHNESS, dried)
 
 
 func _emit(kind: StringName, at: Vector3, direction: Vector3) -> void:
@@ -392,6 +550,20 @@ func _particles(amount: int, life: float, color: Color, size: float, speed: floa
 		material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	quad.material = material
 	burst.mesh = quad
+	return burst
+
+
+## Thin ragged blood streak that stretches along its own velocity (Y aligned to motion).
+func _streaks(amount: int, life: float, color: Color, length: float, width: float, speed: float, gravity: float) -> CPUParticles3D:
+	var burst := _particles(amount, life, color, 1.0, speed, gravity, false, streak_texture())
+	(burst.mesh as QuadMesh).size = Vector2(width, length)
+	burst.particle_flag_align_y = true
+	burst.angle_min = 0.0
+	burst.angle_max = 0.0
+	burst.scale_amount_min = 0.45
+	burst.scale_amount_max = 1.5
+	burst.damping_min = speed * 0.08
+	burst.damping_max = speed * 0.3
 	return burst
 
 
@@ -474,25 +646,198 @@ static func _splat_mesh(cell: int, cells: int, material: Material) -> ArrayMesh:
 	return mesh
 
 
-static func _blood_decal_texture() -> ImageTexture:
-	if _blood_decal == null:
-		var image := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+## A streak: thin body, rounded heavy drop at the bottom end.
+static func _run_texture() -> ImageTexture:
+	if _run_tex == null:
+		var image := Image.create(16, 64, false, Image.FORMAT_RGBA8)
 		for py in 64:
-			for px in 64:
-				var x := (px - 31.5) / 31.5
-				var y := (py - 31.5) / 31.5
-				var r := Vector2(x, y).length()
-				var angle := atan2(y, x)
-				var lobe := 0.42 + 0.28 * sin(angle * 5.0 + 0.7) + 0.18 * cos(angle * 9.0 - 1.2)
-				var alpha := clampf((lobe - r) * 3.8, 0.0, 0.92)
-				if r > lobe and r < 0.92:
-					var droplet := sin(angle * 13.0) * cos(r * 18.0)
-					if droplet > 0.68:
-						alpha = maxf(alpha, (droplet - 0.68) * 2.2)
-				var shade := lerpf(0.28, 0.08, clampf(r / maxf(lobe, 0.1), 0.0, 1.0))
-				image.set_pixel(px, py, Color(shade, 0.01, 0.01, alpha))
-		_blood_decal = ImageTexture.create_from_image(image)
-	return _blood_decal
+			var v := py / 63.0
+			var half := lerpf(0.5, 0.3, v) * (1.0 + 0.3 * sin(v * 29.0) + 0.15 * sin(v * 61.0 + 2.0))
+			for px in 16:
+				var x := absf((px - 7.5) / 8.0)
+				var alpha := clampf((half - x) * 8.0, 0.0, 1.0)
+				if v > 0.88:
+					# Small teardrop at the tip, pointed rather than round.
+					var tip := Vector2(x * 1.6, (v - 0.92) * 3.2).length()
+					alpha = clampf((0.7 - tip) * 6.0, 0.0, 1.0)
+				alpha *= clampf(v * 12.0, 0.0, 1.0) * lerpf(0.75, 1.0, v)
+				image.set_pixel(px, py, Color(1, 1, 1, alpha))
+		_run_tex = ImageTexture.create_from_image(image)
+	return _run_tex
+
+
+static func _run_mesh(material: Material) -> ArrayMesh:
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(-0.5, -1, 0), Vector3(0.5, -1, 0), Vector3(0.5, 0, 0), Vector3(-0.5, 0, 0)])
+	arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.BACK, Vector3.BACK, Vector3.BACK, Vector3.BACK])
+	arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array([Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0)])
+	arrays[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 0, 2, 3])
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.surface_set_material(0, material)
+	return mesh
+
+
+static func splat_atlas() -> ImageTexture:
+	if _splat_atlas == null:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 20261221
+		var size := SPLAT_SIZE * SPLAT_CELLS
+		var atlas := Image.create(size, size, false, Image.FORMAT_RGBA8)
+		for cell in SPLAT_CELLS * SPLAT_CELLS:
+			var tile := _paint_splat(rng, cell)
+			atlas.blit_rect(tile, Rect2i(0, 0, SPLAT_SIZE, SPLAT_SIZE), Vector2i((cell % SPLAT_CELLS) * SPLAT_SIZE, (cell / SPLAT_CELLS) * SPLAT_SIZE))
+		atlas.generate_mipmaps()
+		_splat_atlas = ImageTexture.create_from_image(atlas)
+	return _splat_atlas
+
+
+## One 256 px splat. Variants 0-1: thin arterial arms with detached satellite droplets.
+## Variants 2-3: a ragged floor pool. Coverage is thresholded so every edge stays sharp.
+static func _paint_splat(rng: RandomNumberGenerator, variant: int) -> Image:
+	var n := SPLAT_SIZE
+	var c := n * 0.5
+	var mass := PackedFloat32Array()
+	mass.resize(n * n)
+	var core_r: float = [24.0, 18.0, 50.0, 42.0][variant]
+	var arms: int = [16, 22, 9, 12][variant]
+	var arm_min: float = [40.0, 62.0, 30.0, 34.0][variant]
+	var arm_max: float = [118.0, 122.0, 80.0, 92.0][variant]
+	var specks: int = [26, 32, 16, 22][variant]
+	var pool := variant >= 2
+	# Ragged rim: low harmonics plus a few pseudopod bumps.
+	var harmonic := [2, 3, 5, 7, 11]
+	var amp := PackedFloat32Array()
+	var phase := PackedFloat32Array()
+	for k in harmonic.size():
+		amp.append(rng.randf_range(0.05, 0.2 if pool else 0.12) / (1.0 + 0.25 * k))
+		phase.append(rng.randf() * TAU)
+	var bump_at := PackedFloat32Array()
+	var bump_h := PackedFloat32Array()
+	for i in (6 if pool else 3):
+		bump_at.append(rng.randf() * TAU)
+		bump_h.append(rng.randf_range(0.2, 0.55 if pool else 0.35))
+	var reach := core_r * 2.0
+	var lo := maxi(int(c - reach), 0)
+	var hi := mini(int(c + reach), n - 1)
+	for py in range(lo, hi + 1):
+		for px in range(lo, hi + 1):
+			var dx := px + 0.5 - c
+			var dy := py + 0.5 - c
+			var dist := sqrt(dx * dx + dy * dy)
+			if dist > reach:
+				continue
+			var ang := atan2(dy, dx)
+			var rim := 1.0
+			for k in harmonic.size():
+				rim += amp[k] * sin(float(harmonic[k]) * ang + phase[k])
+			for b in bump_at.size():
+				var d_ang := absf(wrapf(ang - bump_at[b], -PI, PI))
+				rim += bump_h[b] * exp(-d_ang * d_ang * 18.0)
+			var cover := clampf(core_r * rim - dist + 0.5, 0.0, 1.0)
+			if cover > mass[py * n + px]:
+				mass[py * n + px] = cover
+	# Arterial arms: tapering, slightly curved, wobbling in width, then a detached droplet.
+	for i in arms:
+		var heading := TAU * (i + rng.randf_range(-0.3, 0.3)) / arms
+		var length := rng.randf_range(arm_min, arm_max)
+		var width := rng.randf_range(1.6, 2.6) if pool else rng.randf_range(2.2, 4.2)
+		var bend := rng.randf_range(-0.006, 0.006)
+		var wob := rng.randf() * TAU
+		var pos := Vector2(c, c) + Vector2.from_angle(heading) * core_r * 0.7
+		var steps := int(length)
+		for s in steps:
+			var t := float(s) / steps
+			var w := lerpf(width, 0.65, pow(t, 0.8)) * (1.0 + 0.25 * sin(t * 17.0 + wob))
+			_stamp(mass, n, pos.x, pos.y, w)
+			heading += bend + rng.randf_range(-0.012, 0.012)
+			pos += Vector2.from_angle(heading)
+		if rng.randf() < 0.7:
+			var gap := rng.randf_range(5.0, 16.0)
+			var drop := pos + Vector2.from_angle(heading) * gap
+			_comet(mass, n, drop, heading, rng.randf_range(1.4, 2.6))
+	# Satellite droplets thrown further out.
+	for i in specks:
+		var heading := rng.randf() * TAU
+		var dist := rng.randf_range(core_r * 1.3, c - 8.0)
+		var r := 0.9 + 2.4 * pow(rng.randf(), 2.2)
+		_comet(mass, n, Vector2(c, c) + Vector2.from_angle(heading) * dist, heading, r)
+	var bytes := PackedByteArray()
+	bytes.resize(n * n * 4)
+	for py in n:
+		for px in n:
+			var idx := py * n + px
+			var alpha := smoothstep(0.35, 0.65, mass[idx])
+			var dx := px + 0.5 - c
+			var dy := py + 0.5 - c
+			# Thick centre reads darker, thin fringes lighter: the tint multiplies this grey.
+			var shade := lerpf(0.78, 1.0, clampf(sqrt(dx * dx + dy * dy) / (core_r * 1.8), 0.0, 1.0))
+			bytes[idx * 4] = int(shade * 255.0)
+			bytes[idx * 4 + 1] = int(shade * 255.0)
+			bytes[idx * 4 + 2] = int(shade * 255.0)
+			bytes[idx * 4 + 3] = int(alpha * 255.0)
+	return Image.create_from_data(n, n, false, Image.FORMAT_RGBA8, bytes)
+
+
+## A thrown droplet: round head with a tail narrowing back along the flight line.
+static func _comet(mass: PackedFloat32Array, n: int, at: Vector2, heading: float, radius: float) -> void:
+	var back := -Vector2.from_angle(heading)
+	_stamp(mass, n, at.x, at.y, radius)
+	_stamp(mass, n, at.x + back.x * radius * 1.1, at.y + back.y * radius * 1.1, radius * 0.7)
+	_stamp(mass, n, at.x + back.x * radius * 2.0, at.y + back.y * radius * 2.0, radius * 0.42)
+
+
+## Max-blends a hard disc into a coverage buffer.
+static func _stamp(mass: PackedFloat32Array, n: int, x: float, y: float, radius: float) -> void:
+	var x0 := maxi(int(x - radius - 1.0), 0)
+	var x1 := mini(int(x + radius + 1.0), n - 1)
+	var y0 := maxi(int(y - radius - 1.0), 0)
+	var y1 := mini(int(y + radius + 1.0), n - 1)
+	for py in range(y0, y1 + 1):
+		for px in range(x0, x1 + 1):
+			var dx := px + 0.5 - x
+			var dy := py + 0.5 - y
+			var cover := clampf(radius - sqrt(dx * dx + dy * dy) + 0.5, 0.0, 1.0)
+			if cover > mass[py * n + px]:
+				mass[py * n + px] = cover
+
+
+## Airborne streak: heavy head at the top (direction of travel), ragged tail tapering off.
+static func streak_texture() -> ImageTexture:
+	if _streak_tex == null:
+		var image := Image.create(16, 64, false, Image.FORMAT_RGBA8)
+		for py in 64:
+			var v := py / 63.0
+			var half := lerpf(0.5, 0.07, pow(v, 0.7)) * (1.0 + 0.28 * sin(v * 23.0 + 1.3) + 0.12 * sin(v * 51.0))
+			for px in 16:
+				var x := absf((px - 7.5) / 8.0)
+				var alpha := clampf((half - x) * 8.0, 0.0, 1.0)
+				alpha *= clampf(v * 18.0, 0.0, 1.0) * lerpf(1.0, 0.55, v)
+				image.set_pixel(px, py, Color(1, 1, 1, alpha))
+		_streak_tex = ImageTexture.create_from_image(image)
+	return _streak_tex
+
+
+## Fine spray: scattered sharp micro-droplets instead of a soft round puff.
+static func spray_texture() -> ImageTexture:
+	if _spray_tex == null:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 77123
+		var n := 64
+		var mass := PackedFloat32Array()
+		mass.resize(n * n)
+		for i in 46:
+			var heading := rng.randf() * TAU
+			var dist := 29.0 * sqrt(rng.randf())
+			var at := Vector2(31.5, 31.5) + Vector2.from_angle(heading) * dist
+			_stamp(mass, n, at.x, at.y, 0.7 + 1.5 * pow(rng.randf(), 2.0))
+		var image := Image.create(n, n, false, Image.FORMAT_RGBA8)
+		for py in n:
+			for px in n:
+				image.set_pixel(px, py, Color(1, 1, 1, smoothstep(0.35, 0.65, mass[py * n + px])))
+		_spray_tex = ImageTexture.create_from_image(image)
+	return _spray_tex
 
 
 static func _paint(size: int, alpha: Callable) -> ImageTexture:

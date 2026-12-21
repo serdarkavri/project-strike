@@ -21,6 +21,7 @@ Her oturumda yalnızca **tek** madde seçilir; tamamlanan ve testten (`asset_tes
 - [x] Siyah ve yeşil takım üniforması, oyuncu ve bot ölürken silahın elden düşmesi, ragdoll uzuv çarpışması
 - [x] Ragdoll yeniden yazımı (Jolt, 15 gövde, kapalı eklemler) ve `asset_test` içinde çizim/eklem/zemin kontrolleri
 - [x] Scorpion ve Marshal model düzeltmesi, silah bazlı gez/arpacık hizası, kumaş kollar, bıçak tutuşu, namlu dumanı, düz ölüm kamerası (cihaz denemesi bekliyor)
+- [x] Source/CS2 ragdoll darbe ve momentum: hız devri, bölge/silah gücüne göre itki ve açısal dönme, mesafeli patlama itkisi, güvenli itki/dönme tavanları (2026-12-21)
 - [ ] Hareket-isabet dengesi: CS:GO counter-strafe / hız bazlı yayılma cezası ile CoD kayma (`SLIDE_SPEED=10.5`) ve ADS geçişinin ince ayarı (`scripts/actors/combatant.gd`, `scripts/actors/player.gd`)
 - [ ] Silah bazlı belirgin geri tepme (spray pattern) ve ilk mermi isabet eğrilerinin kalibrasyonu (`scripts/weapons/weapon_data.gd`, `scripts/weapons/weapon_state.gd`)
 - [ ] Vuruş geri bildirimi, kask/zırh ses katmanları ve dokunmatik HUD/ADS ergonomi iyileştirmeleri (`scripts/ui/hud.gd`, `scripts/ui/touch_controls.gd`, `scripts/core/sfx.gd`)
@@ -34,3 +35,5 @@ Her oturumda yalnızca **tek** madde seçilir; tamamlanan ve testten (`asset_tes
 - [x] Görünmeyen karakter/mermi izi (editör içe aktarma bağımlılığı) düzeltmesi, namlu soğuma dumanı, silah başına CC0 atış sesleri, CS2/Bullet Force HUD ve 3D lobi menüsü, mobil FPS ayarları (2026-12-21)
 - [x] `.bsp` harita gri/bembeyaz düzeltmesi: ışık sınırı, harici VMT/VTF, genişletilmiş Poly Haven yedek eşleştirmesi (2026-12-21)
 - [x] Atış hissiyatı: counter-strafe yayılma eğrisi, kontrollü geri tepme + recovery, ViewModel kickback/roll/vuruş hissi (2026-12-21)
+- [x] Ayrıntılı kan: ıslak çok katmanlı duvar sıçraması + süzülen sızıntı, kafa jeti/sisi, 2.8 sn büyüyen kan havuzu, iz bırakan damlalar, HUD damla yoğunluğu ve akıcı kuruma (2026-12-20)
+- [x] CS2 tarzı baloncuksuz kan: 4 varyasyonlu 256 px prosedürel sıçrama atlası (atardamar kolları, uydu damlalar, düzensiz havuz), vişne-> mat kahverengi-gri 10-15 sn kuruma, hıza hizalı şerit parçacıklar ve sprey sisi (2026-12-21)

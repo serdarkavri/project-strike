@@ -66,6 +66,8 @@ var _last_hit_zone := &"chest"
 var _last_hit_blast := false
 ## Ragdoll body that took the killing shot, and how many shots have hit the head so far.
 var _last_hit_bone := &""
+## Physics frame of the last hit, so the pellets of one shotgun blast add up their shove.
+var _last_hit_frame := -1
 var _head_hits := 0
 var _wound_local := Vector3(0, 1.0, 0)
 var _bleed_timer := 0.0
@@ -121,6 +123,7 @@ func spawn_at(point: Transform3D, loadout: Array[WeaponData], attach_maps: Array
 	_last_hit_impulse = Vector3.ZERO
 	_last_hit_zone = &"chest"
 	_last_hit_blast = false
+	_last_hit_frame = -1
 	_last_hit_bone = &""
 	_head_hits = 0
 	_wound_local = Vector3(0, 1.0, 0)
@@ -300,12 +303,14 @@ func tick(delta: float, trigger_held: bool) -> void:
 		_bleed_timer -= delta
 		if _bleed_timer <= 0.0:
 			var severity := clampf(1.0 - health / maxf(mh, 1.0), 0.15, 1.0)
-			_bleed_timer = lerpf(0.42, 0.15, severity)
+			var walk := Vector3(velocity.x, 0.0, velocity.z)
+			# Moving while wounded drips more often and leaves a smeared trail.
+			_bleed_timer = lerpf(0.42, 0.15, severity) / (1.0 + minf(walk.length() * 0.18, 1.2))
 			var wound_world := global_position + global_basis * _wound_local
 			controller.effects.bleed_drip(wound_world)
 			var floor_hit := _raycast(global_position + Vector3.UP * 0.5, global_position + Vector3.DOWN * 1.6, WORLD_MASK)
 			if floor_hit:
-				controller.effects.blood_drop_floor(floor_hit.position as Vector3, floor_hit.normal as Vector3)
+				controller.effects.blood_bleed_drip(floor_hit.position as Vector3, floor_hit.normal as Vector3, walk, severity)
 
 	var void_y := minf(-10.0, controller.arena.map_bounds.position.y - 12.0) if (controller != null and controller.arena != null) else -10.0
 	if global_position.y < void_y:
@@ -371,6 +376,8 @@ func try_melee(origin: Vector3, direction: Vector3) -> bool:
 		var hpos: Vector3 = hit.position
 		victim._last_hit_impulse = direction * 9.0
 		victim._last_hit_zone = &"chest"
+		victim._last_hit_bone = &""
+		victim._last_hit_blast = false
 		victim._wound_local = victim.to_local(hpos)
 		Sfx.play_at(&"knife_hit", hpos, 1.0, -2.0)
 		_damage_target(victim, 100.0, false, "Knife", hpos)
@@ -441,6 +448,10 @@ func _damage_target(target: Combatant, amount: float, headshot: bool, weapon_nam
 
 ## Damage share by body part; the head has its own multiplier per weapon.
 const ZONE_DAMAGE := {&"stomach": 1.1, &"arm": 0.85, &"leg": 0.75}
+## How hard a weapon's bullet shoves a body, on top of its damage. Shotgun pellets add up.
+const WEAPON_KNOCK := {&"longbow": 1.45, &"marshal": 1.3, &"bulwark": 1.15, &"scar_h": 1.1, &"hammer": 1.1, &"breacher": 1.0}
+## Upper bound for the shove of one shot (all pellets together), in N*s.
+const HIT_IMPULSE_MAX := 24.0
 
 
 func _fire_ray(origin: Vector3, direction: Vector3, data: WeaponData, show_tracer: bool) -> void:
@@ -481,11 +492,19 @@ func _fire_ray(origin: Vector3, direction: Vector3, data: WeaponData, show_trace
 			else:
 				headshot = end.y - target.global_position.y > target.body_height() - 0.36
 				zone = &"head" if headshot else &"chest"
+				target._last_hit_bone = &""
 			var travelled := origin.distance_to(end) / range_max
 			var falloff := remap(clampf(travelled, 0.5, 1.0), 0.5, 1.0, 1.0, 0.6)
 			var zone_mult: float = data.headshot_multiplier if headshot else float(ZONE_DAMAGE.get(zone, 1.0))
 			var amount := dmg_base * falloff * zone_mult * wall_pen_mult
-			target._last_hit_impulse = direction * clampf(amount * 0.16, 4.0, 20.0)
+			var knock: float = WEAPON_KNOCK.get(data.id, 1.0)
+			var push := direction * clampf(amount * 0.16 * knock, 4.0 / float(maxi(data.pellets, 1)), HIT_IMPULSE_MAX)
+			var frame := Engine.get_physics_frames()
+			if target._last_hit_frame == frame and not target._last_hit_blast:
+				push += target._last_hit_impulse
+			target._last_hit_impulse = push.limit_length(HIT_IMPULSE_MAX)
+			target._last_hit_frame = frame
+			target._last_hit_blast = false
 			target._last_hit_zone = zone
 			if headshot:
 				target._head_hits += 1
@@ -493,12 +512,13 @@ func _fire_ray(origin: Vector3, direction: Vector3, data: WeaponData, show_trace
 					(target as Bot).rig.head_hit(target._head_hits, direction)
 			target._wound_local = target.to_local(end)
 			_damage_target(target, amount, headshot, data.display_name, end)
-			controller.effects.blood(end, -direction, headshot or not target.alive)
+			var blood_power := Effects.blood_power(data.id, zone)
+			controller.effects.blood(end, -direction, headshot or not target.alive, zone, blood_power)
 			if headshot:
 				controller.effects.headshot_spark(end, -direction)
 			var behind := _raycast(end + direction * 0.15, end + direction * 3.5, WORLD_MASK)
 			if behind:
-				controller.effects.blood_splatter(behind.position, behind.normal)
+				controller.effects.blood_splatter(behind.position, behind.normal, blood_power, zone)
 		else:
 			controller.effects.impact(end, hit.normal, hit.collider.get_meta("surface", Effects.Surface.CONCRETE))
 	if show_tracer:

@@ -16,6 +16,9 @@ var _bleed_intensity := 0.0
 var _regen_flash := 0.0
 var _was_bleeding := false
 var _drip_spawn := 0.0
+## 1 while wounded, eases to 0 over ~2 s once regeneration starts: fades the drips smoothly.
+var _drip_wet := 0.0
+const MAX_DRIPS := 36
 var _drips: Array[Dictionary] = []
 var _dmg_popups: Array[Dictionary] = []
 
@@ -53,14 +56,15 @@ func show_damage(amount: float, from: Vector3) -> void:
 	# Immediate impact blood streaks on screen edge
 	var count := clampi(int(amount / 18.0) + 1, 1, 4)
 	for i in count:
-		_spawn_screen_drip()
+		_spawn_screen_drip(clampf(amount / 60.0, 0.3, 1.0))
 
 
 func trigger_nuke_flash() -> void:
 	_nuke_flash = 1.0
 
 
-func _spawn_screen_drip() -> void:
+## `heat` (0..1) is how hurt the player is: heavier bleeding makes longer, fatter, faster drips.
+func _spawn_screen_drip(heat := 0.4) -> void:
 	if size.x <= 1.0:
 		return
 	var edge := randi() % 3  # 0=top, 1=left, 2=right
@@ -72,17 +76,18 @@ func _spawn_screen_drip() -> void:
 	elif edge == 2:
 		x = randf_range(size.x - 44.0, size.x - 4.0)
 		y = randf_range(20.0, size.y * 0.55)
+	if _drips.size() >= MAX_DRIPS:
+		_drips.remove_at(0)
 	_drips.append({
 		"x": x,
 		"y": y,
-		"len": randf_range(16.0, 48.0),
-		"speed": randf_range(26.0, 62.0),
-		"radius": randf_range(3.0, 6.5),
+		"len": randf_range(14.0, 30.0) * lerpf(0.8, 1.7, heat),
+		"speed": randf_range(18.0, 44.0) * lerpf(0.8, 1.5, heat),
+		"radius": randf_range(2.6, 4.6) * lerpf(0.85, 1.5, heat),
+		"phase": randf() * TAU,
 		"age": 0.0,
-		"life": randf_range(1.6, 2.8),
+		"life": randf_range(2.2, 3.6),
 	})
-	if _drips.size() > 22:
-		_drips.pop_front()
 
 
 func _process(delta: float) -> void:
@@ -104,22 +109,28 @@ func _process(delta: float) -> void:
 		_regen_flash = 0.65
 	_was_bleeding = bleeding
 	var target_bleed := clampf(1.0 - player.health / maxf(player.max_health(), 1.0), 0.25, 1.0) if bleeding else 0.0
-	_bleed_intensity = lerpf(_bleed_intensity, target_bleed, 1.0 - exp((-4.5 if bleeding else -8.0) * delta))
+	_bleed_intensity = lerpf(_bleed_intensity, target_bleed, 1.0 - exp((-4.5 if bleeding else -2.6) * delta))
 
+	_drip_wet = move_toward(_drip_wet, 1.0 if bleeding else 0.0, delta * (2.5 if bleeding else 0.5))
 	if bleeding:
 		_drip_spawn -= delta
 		if _drip_spawn <= 0.0:
-			_drip_spawn = lerpf(0.55, 0.18, _bleed_intensity)
-			_spawn_screen_drip()
+			# Lower health: drips come faster and in pairs.
+			_drip_spawn = lerpf(0.9, 0.14, _bleed_intensity)
+			for i in 1 + int(_bleed_intensity * 1.8):
+				_spawn_screen_drip(_bleed_intensity)
 
-	var alive_drips: Array[Dictionary] = []
-	var drain_mult := 1.0 if bleeding else 2.8  # Drips dry quickly when healing begins
-	for d: Dictionary in _drips:
-		d.age = (d.age as float) + delta * drain_mult
-		d.y = (d.y as float) + (d.speed as float) * delta * (1.0 if bleeding else 0.3)
-		if (d.age as float) < (d.life as float):
-			alive_drips.append(d)
-	_drips = alive_drips
+	# Drips slide and stretch, speeding up a little as they swell; once healing starts they
+	# stop gaining length, slow down and fade with _drip_wet instead of vanishing.
+	var slide := 1.0 if bleeding else 0.35
+	for i in range(_drips.size() - 1, -1, -1):
+		var d: Dictionary = _drips[i]
+		d.age = (d.age as float) + delta * (1.0 if bleeding else 1.6)
+		d.y = (d.y as float) + (d.speed as float) * delta * slide * (0.75 + 0.25 * sin((d.age as float) * 2.0 + (d.phase as float)))
+		if bleeding:
+			d.len = minf((d.len as float) + 5.0 * delta, 110.0)
+		if (d.age as float) >= (d.life as float) or (not bleeding and _drip_wet < 0.02):
+			_drips.remove_at(i)
 
 	var alive_popups: Array[Dictionary] = []
 	for p: Dictionary in _dmg_popups:
@@ -169,16 +180,21 @@ func _draw() -> void:
 			var inset := i * 14.0
 			draw_rect(Rect2(Vector2.ONE * (inset + 7), size - Vector2.ONE * (inset * 2 + 14)), Color(0.62, 0.02, 0.02, red * (1.0 - i / 6.0)), false, 14.0)
 
-	# Active crimson blood drip streaks along screen borders
+	# Wet blood drips along the screen borders: tapered trail, heavy bead, glossy highlight
 	for d: Dictionary in _drips:
 		var frac := (d.age as float) / maxf(d.life as float, 0.01)
-		var alpha := clampf((1.0 - frac) * 0.78, 0.0, 0.78)
+		var alpha := clampf((1.0 - frac * frac) * 0.82, 0.0, 0.82) * _drip_wet
+		if alpha < 0.01:
+			continue
 		var x: float = d.x
 		var y: float = d.y
 		var seg_len: float = d.len
 		var rad: float = d.radius
-		draw_line(Vector2(x, maxf(y - seg_len, 0.0)), Vector2(x, y), Color(0.45, 0.01, 0.01, alpha * 0.85), rad * 0.85)
+		var top := Vector2(x, maxf(y - seg_len, 0.0))
+		draw_line(top, Vector2(x, y), Color(0.4, 0.01, 0.01, alpha * 0.55), rad * 0.5)
+		draw_line(top.lerp(Vector2(x, y), 0.45), Vector2(x, y), Color(0.45, 0.01, 0.01, alpha * 0.85), rad * 0.9)
 		draw_circle(Vector2(x, y), rad, Color(0.55, 0.015, 0.015, alpha))
+		draw_circle(Vector2(x - rad * 0.3, y - rad * 0.3), rad * 0.32, Color(1.0, 0.45, 0.4, alpha * 0.5))
 
 	# Subtle emerald heal edge flash when bleeding stops and regeneration begins
 	if _regen_flash > 0.01:

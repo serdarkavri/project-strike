@@ -5,6 +5,10 @@ extends RigidBody3D
 const FUSE := 2.6
 const RADIUS := 6.5
 const DAMAGE := 130.0
+## Ragdoll shove per point of blast damage, and its bounds in N*s (SoldierRig caps it too).
+const BLAST_KNOCK := 0.2
+const BLAST_IMPULSE_MIN := 6.0
+const BLAST_IMPULSE_MAX := 32.0
 
 var thrower: Combatant
 var _fuse_left := FUSE
@@ -51,8 +55,14 @@ static func explode(root: Effects, at: Vector3, radius: float, damage: float, ow
 			continue
 		var query := PhysicsRayQueryParameters3D.create(at + Vector3.UP * 0.15, target.chest_position(), 1)
 		if space.intersect_ray(query).is_empty():
-			var blast_dir := (target.chest_position() - at).normalized()
-			target._last_hit_impulse = (blast_dir + Vector3.UP * 0.45).normalized() * 14.0
+			# Close blasts throw harder; the push leans upward and never into the floor.
+			var away := target.chest_position() - at
+			away.y = maxf(away.y, 0.0)
+			var blast_dir := (away.normalized() + Vector3.UP * 0.6).normalized()
+			var near := 1.0 - distance / radius
+			target._last_hit_impulse = blast_dir * clampf(damage * (0.35 + 0.65 * near) * BLAST_KNOCK, BLAST_IMPULSE_MIN, BLAST_IMPULSE_MAX)
 			target._last_hit_zone = &"chest"
+			target._last_hit_bone = &""
 			target._last_hit_blast = true
+			target._wound_local = target.to_local(target.chest_position() - away.normalized() * 0.2)
 			target.take_damage(damage * (1.0 - 0.75 * distance / radius), owner_, false, label, at)

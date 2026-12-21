@@ -17,7 +17,28 @@ const RAGDOLL_SLEEP_SECONDS := 3.0
 const RAGDOLL_MAX_SPEED := 9.0
 const RAGDOLL_MAX_RISE := 1.5
 ## Share of the running speed a body keeps when it dies.
-const RAGDOLL_CARRY := 0.45
+const RAGDOLL_CARRY := 0.85
+## Fastest whole-body speed a death carries into the ragdoll, m/s (a sprint stays below it).
+const RAGDOLL_MAX_CARRY := 6.5
+## Bullet shoves are capped so a joint never has to stop more than a few m/s; blasts throw harder.
+const RAGDOLL_MAX_IMPULSE := 22.0
+const RAGDOLL_MAX_BLAST := 32.0
+## Spin a hit gives a body part, rad/s. Above RAGDOLL_SPIN_LIMIT the joints tear open.
+const RAGDOLL_MAX_SPIN := 14.0
+const RAGDOLL_SPIN_LIMIT := 24.0
+## A blast moves the whole body: its push is spread as if over this many kilograms.
+const BLAST_MASS := 6.0
+const BLAST_MAX_RISE := 5.0
+## Per zone: [linear share on the wounded body, linear share on the upper torso,
+## spin on the wounded body, upper torso tip (negative folds it towards the shooter), torso twist].
+const ZONE_RESPONSE := {
+	&"head": [0.55, 0.45, 11.0, 2.5, 1.5],
+	&"chest": [1.0, 0.0, 0.0, 4.0, 6.0],
+	&"stomach": [1.0, 0.45, 0.0, -5.0, 3.0],
+	&"arm": [0.7, 0.35, 8.0, 1.5, 5.0],
+	&"limb": [0.7, 0.35, 8.0, 1.5, 5.0],
+	&"leg": [0.8, 0.3, -7.0, 1.0, 3.0],
+}
 ## Bodies keep this share of the limb speed the running animation had.
 const MOMENTUM_STEP := 0.05
 const MOMENTUM_SHARE := 0.7
@@ -88,6 +109,8 @@ var _ragdoll: PhysicalBoneSimulator3D
 var _scale_fix: _RagdollScaleFix
 var _physical_bones: Dictionary[String, PhysicalBone3D] = {}
 var _ragdoll_sleep_left := 0.0
+## Highest upward speed a body may keep while the ragdoll is awake.
+var _max_rise := RAGDOLL_MAX_RISE * 2.0
 ## Joint specs from _setup_ragdoll; the joints only exist while simulating.
 var _joint_specs: Array[Dictionary] = []
 var _joints: Array[RID] = []
@@ -106,6 +129,8 @@ var _wound_push := Vector3.BACK
 var _bleed_left := 0.0
 var _pulse_wait := 0.0
 var _pools_left := 0
+var _pool_scale := 1.0
+var _wound_head := false
 var _clip_speeds: Dictionary = ANIMATIONS.get_meta("speeds", {})
 var _flinch := Vector2.ZERO
 var _kick := 0.0
@@ -176,6 +201,7 @@ func reset() -> void:
 	_dead = false
 	_flinch = Vector2.ZERO
 	_ragdoll_sleep_left = 0.0
+	_max_rise = RAGDOLL_MAX_RISE * 2.0
 	_blood_pool_delay = -1.0
 	if _scale_fix != null:
 		_scale_fix.active = false
@@ -190,6 +216,8 @@ func reset() -> void:
 	_crouching = false
 	_bleed_left = 0.0
 	_pools_left = 0
+	_pool_scale = 1.0
+	_wound_head = false
 	if _helmet != null:
 		_helmet.visible = true
 	_animation.speed_scale = 1.0
@@ -255,6 +283,9 @@ func die(from: Vector3, hit_impulse := Vector3.ZERO, hit_zone := &"chest", carry
 	_bleed_left = BLEED_SECONDS
 	_pulse_wait = 0.0
 	_pools_left = 2
+	# Bigger weapons and head wounds leave larger pools and a stronger jet.
+	_pool_scale = clampf(0.85 + hit_impulse.length() / 28.0, 0.85, 1.45) * (1.15 if hit_zone == &"head" else 1.0)
+	_wound_head = hit_zone == &"head"
 	var use_ragdoll := _ragdoll != null and Settings.ragdoll_enabled and is_inside_tree()
 	if use_ragdoll:
 		# Bake the aiming arms into the pose so the fall starts from what was on screen.
@@ -823,7 +854,7 @@ func _bone_body_transforms() -> Dictionary[String, Transform3D]:
 
 func _place_bodies(start: Dictionary[String, Transform3D], carry_velocity: Vector3, momentum: Dictionary[String, Vector3] = {}) -> void:
 	var carry := Vector3(carry_velocity.x, clampf(carry_velocity.y, -6.0, RAGDOLL_MAX_RISE), carry_velocity.z)
-	carry = Vector3(carry.x * RAGDOLL_CARRY, carry.y, carry.z * RAGDOLL_CARRY)
+	carry = Vector3(carry.x * RAGDOLL_CARRY, carry.y, carry.z * RAGDOLL_CARRY).limit_length(RAGDOLL_MAX_CARRY)
 	# The gun hold can pull a shoulder off its socket. Close the gaps first, or the
 	# joints snap shut and throw the body. Specs are ordered parent first.
 	for spec: Dictionary in _joint_specs:
@@ -840,22 +871,55 @@ func _place_bodies(start: Dictionary[String, Transform3D], carry_velocity: Vecto
 		PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_SLEEPING, false)
 
 
-## The bullet jerks the part it hit; the legs give way under the rest.
+## The bullet jerks the part it hit and spins it by where it landed; the legs give way under
+## the rest. A blast throws the whole body. `hit_impulse` already carries the weapon's power.
 func _apply_ragdoll_impulse(from: Vector3, hit_impulse: Vector3, hit_zone: StringName, blast := false) -> void:
 	var push := hit_impulse
 	if push.length_squared() < 0.01:
 		push = global_position - from
 		push.y = 0.0
 		push = push.normalized() * 8.0
-	push.y = clampf(push.y, -4.0, 8.0 if blast else 2.0)
-	push = push.limit_length(26.0 if blast else 14.0)
-	if hit_zone == &"head":
-		push *= 0.7
+	push.y = clampf(push.y, -4.0, 12.0 if blast else 2.0)
+	push = push.limit_length(RAGDOLL_MAX_BLAST if blast else RAGDOLL_MAX_IMPULSE)
+	_max_rise = BLAST_MAX_RISE if blast else RAGDOLL_MAX_RISE * 2.0
+	var flat := Vector3(push.x, 0.0, push.z)
+	flat = flat.normalized() if flat.length_squared() > 0.0001 else Vector3.ZERO
+	# Spinning about this axis tips the top of a body part along the push.
+	var tip_axis := Vector3.UP.cross(flat)
+	var spins: Dictionary[String, Vector3] = {}
 	var target := String(_wound_bone)
-	if _physical_bones.has(target):
-		_physical_bones[target].apply_central_impulse(push)
-	if target != "Spine2" and _physical_bones.has("Spine2"):
-		_physical_bones["Spine2"].apply_central_impulse(push * 0.5)
+	if blast:
+		var kick := push.length() / BLAST_MASS
+		var along := push.normalized()
+		for bone: String in _physical_bones:
+			var pb := _physical_bones[bone]
+			pb.apply_central_impulse(along * kick * pb.mass * randf_range(0.9, 1.1))
+		var tumble := tip_axis * kick * 1.3 + Vector3.UP * randf_range(-1.0, 1.0) * kick * 0.5
+		spins["Hips"] = tumble
+		spins["Spine2"] = tumble * 0.8
+		if _physical_bones.has(target):
+			_physical_bones[target].apply_central_impulse(push * 0.3)
+	else:
+		var response: Array = ZONE_RESPONSE.get(hit_zone, ZONE_RESPONSE[&"chest"])
+		var power := clampf(push.length() / RAGDOLL_MAX_IMPULSE, 0.25, 1.0)
+		if _physical_bones.has(target):
+			_physical_bones[target].apply_central_impulse(push * float(response[0]))
+			spins[target] = tip_axis * float(response[2]) * power
+		if _physical_bones.has("Spine2"):
+			if target != "Spine2":
+				_physical_bones["Spine2"].apply_central_impulse(push * float(response[1]))
+			# A hit off the body's centre line turns the torso, like a shove on one shoulder.
+			var lever := _wound_point() - _physical_bones["Spine2"].global_position
+			var turn := clampf(lever.limit_length(0.4).cross(flat).y / 0.15, -1.0, 1.0)
+			var torso := tip_axis * float(response[3]) + Vector3.UP * turn * float(response[4])
+			var prior: Vector3 = spins.get("Spine2", Vector3.ZERO)
+			spins["Spine2"] = prior + torso * power
+	for bone: String in spins:
+		if _physical_bones.has(bone):
+			var body := _physical_bones[bone].get_rid()
+			var spin: Vector3 = PhysicsServer3D.body_get_state(body, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY)
+			spin = (spin + spins[bone]).limit_length(RAGDOLL_MAX_SPIN)
+			PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, spin)
 	# The knees give way, which drops the body instead of leaving it to topple stiffly.
 	var buckle := -global_basis.z.normalized()
 	for side: String in ["Left", "Right"]:
@@ -864,15 +928,27 @@ func _apply_ragdoll_impulse(from: Vector3, hit_impulse: Vector3, hit_zone: Strin
 			_physical_bones[side + "Leg"].apply_central_impulse(-buckle * randf_range(0.5, 2.5))
 
 
+## World point the killing hit landed on, or the wounded body when the actor does not know it.
+func _wound_point() -> Vector3:
+	var actor := get_parent() as Combatant
+	if actor != null:
+		return actor.to_global(actor._wound_local)
+	var target := String(_wound_bone)
+	return _physical_bones[target].global_position if _physical_bones.has(target) else global_position
+
+
 func _physics_process(_delta: float) -> void:
 	if not _dead or _ragdoll_sleep_left <= 0.0:
 		return
 	for pb: PhysicalBone3D in _physical_bones.values():
 		var body := pb.get_rid()
 		var v: Vector3 = PhysicsServer3D.body_get_state(body, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY)
-		var limited := Vector3(v.x, minf(v.y, RAGDOLL_MAX_RISE * 2.0), v.z).limit_length(RAGDOLL_MAX_SPEED)
+		var limited := Vector3(v.x, minf(v.y, _max_rise), v.z).limit_length(RAGDOLL_MAX_SPEED)
 		if not limited.is_equal_approx(v):
 			PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, limited)
+		var w: Vector3 = PhysicsServer3D.body_get_state(body, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY)
+		if w.length_squared() > RAGDOLL_SPIN_LIMIT * RAGDOLL_SPIN_LIMIT:
+			PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, w.limit_length(RAGDOLL_SPIN_LIMIT))
 
 
 func _set_ragdoll_sleeping(value: bool) -> void:
@@ -894,7 +970,7 @@ func _bleed(delta: float) -> void:
 		return
 	var at: Vector3 = (_physical_bones[String(_wound_bone)] as PhysicalBone3D).global_position
 	var spray := (Vector3.UP * 1.1 + _wound_push * 0.6 + Vector3(randf_range(-0.5, 0.5), 0.0, randf_range(-0.5, 0.5))).normalized()
-	effects.blood_spurt(at, spray)
+	effects.blood_spurt(at, spray, _wound_head and _bleed_left > BLEED_SECONDS * 0.5)
 
 
 func _spawn_ragdoll_blood_pool() -> void:
@@ -913,4 +989,4 @@ func _spawn_ragdoll_blood_pool() -> void:
 	var query := PhysicsRayQueryParameters3D.create(origin, origin + Vector3.DOWN * 2.5, 1)
 	var hit := world.direct_space_state.intersect_ray(query)
 	if hit:
-		combatant.controller.effects.blood_pool(hit.position as Vector3, hit.normal as Vector3)
+		combatant.controller.effects.blood_pool(hit.position as Vector3, hit.normal as Vector3, 0.9 * _pool_scale, 1.3 * _pool_scale)
